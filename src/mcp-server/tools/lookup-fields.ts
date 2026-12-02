@@ -1,6 +1,11 @@
 /** @fileoverview Shared arguments and result fields for parliamentary record lookups. */
 import { z } from '@cyanheads/mcp-ts-core';
-import { DIP_ATTRIBUTION, DIP_ERRORS, listMetadataShape } from '@/services/dip/dip-contract.js';
+import {
+  DIP_ATTRIBUTION,
+  DIP_ERRORS,
+  listMetadataShape,
+  maxPageRows,
+} from '@/services/dip/dip-contract.js';
 import { normalizeDipPersonName } from '@/services/dip/dip-query.js';
 
 function blankAsUnset(value: unknown) {
@@ -20,11 +25,22 @@ export const personName = optionalField(
   z.string().min(1).transform(normalizeDipPersonName).pipe(z.string().min(1)),
 ).describe('Surname or surname-first full name, such as Schmidt, Anna.');
 
+const dipIdDigits = '0*[1-9]\\d*';
+
 export const dipId = z
   .string()
   .trim()
-  .regex(/^0*[1-9]\d*$/, 'Use a positive decimal DIP record ID.')
+  .regex(new RegExp(`^${dipIdDigits}$`), 'Use a positive decimal DIP record ID.')
   .transform((value) => value.replace(/^0+/, ''));
+
+/** Advertise the identifier shape while leaving typed reference errors to the handler. */
+export const dipIdReference = z.string().meta({ pattern: `^\\s*${dipIdDigits}\\s*$` });
+
+/** Blank form values are accepted as omitted references. */
+export const optionalDipIdReference = optionalField(z.string()).meta({
+  type: 'string',
+  pattern: `^\\s*(?:${dipIdDigits})?\\s*$`,
+});
 export const term = z
   .number()
   .int()
@@ -59,9 +75,10 @@ export const pageInput = {
     .number()
     .int()
     .min(1)
-    .max(100)
     .default(20)
-    .describe('Maximum matching rows to return, 1–100.'),
+    .describe(
+      `Maximum matching rows to return. Requests above ${maxPageRows} are capped with a notice.`,
+    ),
 };
 
 export const dateInput = {

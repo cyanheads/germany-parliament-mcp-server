@@ -10,8 +10,25 @@ export const DIP_ATTRIBUTION = {
   reuse: 'DIP provides these data free of charge, including for commercial reuse.',
 } as const;
 
+export const maxPageRows = 100;
+export const maxTextChars = 40_000;
+
+/** Disclose an effective serving limit even when fewer results are available. */
+export function limitNotice(requested: number | undefined, unit: 'rows' | 'code points') {
+  const maximum = unit === 'rows' ? maxPageRows : maxTextChars;
+  return requested !== undefined && requested > maximum
+    ? {
+        limitNotice: `Requested ${requested} ${unit}. Each response is limited to ${maximum} ${unit}.`,
+      }
+    : {};
+}
+
 /** Paging fields shared by DIP list results. */
 export const listMetadataShape = {
+  limitNotice: z
+    .string()
+    .optional()
+    .describe('Effective serving cap when the requested limit exceeds it.'),
   returnedCount: z.number().int().nonnegative().describe('Number of rows in this response'),
   matchedSoFar: z
     .number()
@@ -55,6 +72,13 @@ export const DIP_ERRORS = {
     when: 'An identifier or qualified document number is invalid.',
     recovery:
       'Call bundestag_list_reference with topic identifiers, then retry with a DIP ID or a chamber-qualified document number.',
+  },
+  invalid_selector: {
+    reason: 'invalid_selector',
+    code: Code.InvalidParams,
+    when: 'Document mode, pagination arguments, or printed-page selectors conflict.',
+    recovery:
+      'Use mode: "text" for whole-document text, positionId, or a printed page range. Use mode: "proceedings" to page linked proceedings with cursor and limit.',
   },
   ambiguous_document: {
     reason: 'ambiguous_document',

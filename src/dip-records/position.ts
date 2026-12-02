@@ -28,6 +28,12 @@ export const positionSchema = identitySchema
     milestone: z.boolean().optional().describe('DIP marks this step as a milestone.'),
     continuation: z.boolean().optional().describe('DIP marks this step as a continuation.'),
     supplement: z.boolean().optional().describe('DIP marks this step as a supplement.'),
+    activityCount: z
+      .number()
+      .int()
+      .nonnegative()
+      .optional()
+      .describe('Total activities attached to the step, as reported by DIP.'),
     originators: z.array(originatorSchema).optional().describe('Corporate originators.'),
     referrals: z
       .array(
@@ -67,7 +73,7 @@ export const positionSchema = identitySchema
   })
   .describe('Chronological step in the proceeding.');
 
-export const rawPositionSchema = rawIdentitySchema.extend({
+const rawPositionSchema = rawIdentitySchema.extend({
   vorgang_id: z.string(),
   vorgangsposition: z.string(),
   zuordnung: z.string(),
@@ -76,6 +82,7 @@ export const rawPositionSchema = rawIdentitySchema.extend({
   gang: z.boolean().nullish(),
   fortsetzung: z.boolean().nullish(),
   nachtrag: z.boolean().nullish(),
+  aktivitaet_anzahl: z.number().int().nonnegative().nullish(),
   urheber: z.array(rawOriginatorSchema).nullish(),
   ueberweisung: z
     .array(
@@ -105,9 +112,7 @@ export const rawPositionSchema = rawIdentitySchema.extend({
 });
 
 /** Projects a chronological step while preserving the cited publisher separately. */
-export function projectPosition(
-  raw: z.infer<typeof rawPositionSchema>,
-): z.infer<typeof positionSchema> {
+function projectPosition(raw: z.infer<typeof rawPositionSchema>): z.infer<typeof positionSchema> {
   return {
     id: raw.id,
     title: raw.titel,
@@ -119,6 +124,7 @@ export function projectPosition(
     milestone: raw.gang ?? undefined,
     continuation: raw.fortsetzung ?? undefined,
     supplement: raw.nachtrag ?? undefined,
+    activityCount: raw.aktivitaet_anzahl ?? undefined,
     originators: raw.urheber?.map(projectOriginator),
     referrals: raw.ueberweisung?.map((entry) => ({
       committee: entry.ausschuss ?? undefined,

@@ -29,6 +29,24 @@ export const personSchema = identitySchema
     surname: z.string().describe('DIP surname.'),
     givenName: z.string().optional().describe('DIP given name.'),
     nameAddition: z.string().optional().describe('DIP name addition.'),
+    functions: z.array(z.string()).optional().describe('Functions in the main DIP person record.'),
+    functionQualifiers: z
+      .array(z.string())
+      .optional()
+      .describe('Function qualifiers in the main DIP person record.'),
+    factions: z.array(z.string()).optional().describe('Factions in the main DIP person record.'),
+    ministries: z
+      .array(z.string())
+      .optional()
+      .describe('Ministries in the main DIP person record.'),
+    federalStates: z
+      .array(z.string())
+      .optional()
+      .describe('Federal states in the main DIP person record.'),
+    constituencies: z
+      .array(z.string())
+      .optional()
+      .describe('Constituency information in the main DIP person record.'),
     terms: z
       .array(z.number().int())
       .optional()
@@ -40,10 +58,22 @@ export const personSchema = identitySchema
   })
   .describe('Person in the DIP directory with available parliamentary roles.');
 
-export const rawPersonSchema = rawIdentitySchema.extend({
+/** DIP documents scalar values but returns arrays for the main person record. */
+const mainPersonValues = z
+  .union([z.array(z.string()), z.string()])
+  .nullish()
+  .transform((value) => (typeof value === 'string' ? [value] : (value ?? undefined)));
+
+const rawPersonSchema = rawIdentitySchema.extend({
   nachname: z.string(),
   vorname: z.string().nullish(),
   namenszusatz: z.string().nullish(),
+  funktion: mainPersonValues,
+  funktionszusatz: mainPersonValues,
+  fraktion: mainPersonValues,
+  ressort: mainPersonValues,
+  bundesland: mainPersonValues,
+  wahlkreiszusatz: mainPersonValues,
   wahlperiode: z.array(z.number().int()).nullish(),
   person_roles: z
     .array(
@@ -64,13 +94,19 @@ export const rawPersonSchema = rawIdentitySchema.extend({
 });
 
 /** Projects original role records without flattening their terms or affiliations. */
-export function projectPerson(raw: z.infer<typeof rawPersonSchema>): z.infer<typeof personSchema> {
+function projectPerson(raw: z.infer<typeof rawPersonSchema>): z.infer<typeof personSchema> {
   return {
     id: raw.id,
     title: raw.titel,
     surname: raw.nachname,
     givenName: raw.vorname ?? undefined,
     nameAddition: raw.namenszusatz ?? undefined,
+    functions: raw.funktion,
+    functionQualifiers: raw.funktionszusatz,
+    factions: raw.fraktion,
+    ministries: raw.ressort,
+    federalStates: raw.bundesland,
+    constituencies: raw.wahlkreiszusatz,
     terms: raw.wahlperiode ?? undefined,
     roles: raw.person_roles?.map((role) => ({
       function: role.funktion ?? undefined,

@@ -21,8 +21,9 @@ import {
 } from '../lookup-fields.js';
 
 export const searchDocuments = tool('bundestag_search_documents', {
+  title: 'Search German Parliamentary Documents',
   description:
-    'Find printed papers or plenary protocols by publisher or published number, or find documents cited by the steps of a proceeding. Pass the kind and ID to bundestag_get_document to read text or page every linked proceeding.',
+    'Find printed papers or plenary protocols by chamber or published number, or find documents cited by the steps of a proceeding. Pass the kind and ID to bundestag_get_document to read text or page every linked proceeding.',
   annotations: readAnnotations,
   input: z
     .strictObject({
@@ -33,7 +34,7 @@ export const searchDocuments = tool('bundestag_search_documents', {
       term,
       chamber,
       documentNumber: optionalText(
-        'Published reference including source suffixes, such as 20/1234 or 1050.',
+        'Published reference including source suffixes, such as BT-Drucksache 20/6875, 20/1234 or 1050.',
       ),
       proceedingId: optionalField(dipId).describe(
         'Only documents cited by positions of this proceeding.',

@@ -1,13 +1,21 @@
 <div align="center">
   <h1>@cyanheads/germany-parliament-mcp-server</h1>
-  <p><b>Track German parliamentary proceedings, read printed papers and plenary protocols, and find parliamentary activities and persons via MCP. STDIO or Streamable HTTP.</b>
+  <p><b>Track German Bundestag and Bundesrat proceedings, read printed papers and plenary protocols, and find people and their speeches, questions, and other parliamentary activities via MCP. STDIO or Streamable HTTP.</b>
   <div>7 Tools</div>
   </p>
 </div>
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/Version-0.1.1-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![npm](https://img.shields.io/npm/v/@cyanheads/germany-parliament-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/germany-parliament-mcp-server) [![Install in Claude Desktop](https://img.shields.io/badge/Install_in-Claude_Desktop-D97757?style=flat-square&logo=anthropic&logoColor=white)](https://github.com/cyanheads/germany-parliament-mcp-server/releases/latest/download/germany-parliament-mcp-server.mcpb)
+[![Version](https://img.shields.io/badge/Version-0.1.1-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/germany-parliament-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.4.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/germany-parliament-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/germany-parliament-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.0.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
+
+</div>
+
+<div align="center">
+
+[![Install in Claude Desktop](https://img.shields.io/badge/Install_in-Claude_Desktop-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://github.com/cyanheads/germany-parliament-mcp-server/releases/latest/download/germany-parliament-mcp-server.mcpb) [![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en/install-mcp?name=germany-parliament-mcp-server&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBjeWFuaGVhZHMvZ2VybWFueS1wYXJsaWFtZW50LW1jcC1zZXJ2ZXIiXSwiZW52Ijp7IkJVTkRFU1RBR19BUElfS0VZIjoieW91ci1hcGkta2V5In19) [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Server-0098FF?style=for-the-badge&logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode:mcp/install?%7B%22name%22%3A%22germany-parliament-mcp-server%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40cyanheads%2Fgermany-parliament-mcp-server%22%5D%2C%22env%22%3A%7B%22BUNDESTAG_API_KEY%22%3A%22your-api-key%22%7D%7D)
+
+[![Framework](https://img.shields.io/badge/Built%20on-@cyanheads/mcp--ts--core-67E8F9?style=flat-square)](https://www.npmjs.com/package/@cyanheads/mcp-ts-core)
 
 </div>
 
@@ -15,73 +23,101 @@
 
 ## Overview
 
-Follow business through the Bundestag and Bundesrat using [DIP](https://dip.bundestag.de/), Germany's parliamentary documentation system. Search for a bill or inquiry, trace its procedural steps, and read the official papers and plenary record. Look up people and find their speeches, questions, and other recorded activities.
+Parliamentary records from [DIP](https://dip.bundestag.de/), the joint documentation system of Germany's Bundestag and Bundesrat. Find a bill or inquiry and follow it step by step, read printed papers and plenary protocols as whole-document text or as the exact printed pages a step cites, and see what a person said or asked. Runs as a stdio process or a local Streamable HTTP server and needs a DIP API key.
 
 ### Tools
 
 | Tool | Description |
 |:---|:---|
-| `bundestag_search_proceedings` | Find legislation and other parliamentary business by title, subject, status, term, or reference |
-| `bundestag_get_proceeding` | Read a proceeding and its chronological steps with decisions and document citations |
-| `bundestag_search_documents` | Find printed papers or plenary protocols, including documents cited by a proceeding's steps |
-| `bundestag_get_document` | Read document text or printed pages, or list the document's linked proceedings |
-| `bundestag_search_activities` | Find speeches, questions, and other activities by person or proceeding |
-| `bundestag_search_persons` | Resolve names to DIP person IDs and inspect roles by term |
-| `bundestag_list_reference` | Look up terms, German filter vocabulary, identifiers, and attribution |
+| `bundestag_search_proceedings` | Find bills and other proceedings by title, descriptor, status, subject, initiator, term, date, or GESTA, EU Council, or Bundesgesetzblatt reference |
+| `bundestag_get_proceeding` | Read a proceeding and page its chronological steps, with committee referrals, decisions, and document citations |
+| `bundestag_search_documents` | Find printed papers or plenary protocols by number, chamber, term, date, or type, or the ones a proceeding's steps cite |
+| `bundestag_get_document` | Read a paper or protocol as whole-document text or as cited printed pages from the official PDF, or list its linked proceedings |
+| `bundestag_search_activities` | Find speeches, questions, and other activities by person, proceeding, printed paper, or plenary protocol |
+| `bundestag_search_persons` | Find people by name or electoral term, with person-level functions and term-specific roles |
+| `bundestag_list_reference` | List electoral term dates, German filter values, identifier formats, and DIP reuse terms |
 
 ## Capability reference
 
 ### `bundestag_search_proceedings` <sub>tool</sub>
 
-Search by title, descriptor, legislative term, proceeding type, subject area, initiator, or consultation status. Search known references with `gestaNumber`, `councilDocumentNumber`, or `promulgationCitation`. Date filters apply to the latest linked document date. Use `bundestag_list_reference` for German filter values.
+- Filters: `title`, `descriptor`, `term`, `proceedingType`, `subjectArea`, `initiator`, `consultationStatus`, and date or update-time bounds; `gestaNumber`, `councilDocumentNumber`, `commissionDocumentNumber`, and `promulgationCitation` accept GESTA, EU Council, Commission, and Bundesgesetzblatt references. For a Commission proposal, supply a reference such as `COM(2024) 576 final` or its exact DIP spelling
+- Controlled filters take German DIP values such as `Gesetzgebung` or `Verkündet`; `bundestag_list_reference` lists examples with English glosses
+- Rows carry the proceeding `id` for `bundestag_get_proceeding`, with its type, `initiatives`, `consultationStatus`, `subjectAreas`, and any `promulgations`
+
+---
 
 ### `bundestag_get_proceeding` <sub>tool</sub>
 
-Pass a DIP `proceedingId` to read the proceeding and its chronological steps. An optional `chamber` filters the steps while preserving the proceeding summary. A cited document provides the kind and ID to use with the step's `positionId` in `bundestag_get_document`.
+- `proceedingId` plus an optional `chamber` (`BT`, `BR`, `BV`, `EK`, or the German name) that filters the steps and leaves the proceeding record whole; steps page with `cursor` and `limit`
+- `found: false` with `guidance` when DIP has no such proceeding. Otherwise `proceeding` adds the abstract, `descriptors`, GESTA and EU references, `entryIntoForce`, consent statements, linked proceedings, notes and archive references where supplied. Each step in `positions` carries its `id`, `name`, `chamber`, committee `referrals`, `decisions`, and a `documentCitation` with printed pages and the PDF link
+- To read what a step cites, pass its `id` as `positionId`, with the citation's `kind` and `documentId`, to `bundestag_get_document`
+
+---
 
 ### `bundestag_search_documents` <sub>tool</sub>
 
-Choose `kind: "paper"` or `kind: "protocol"`. Both support number, publisher, term, and date filters. Papers also support title, document type, originator, and lead ministry. A `proceedingId` restricts results to documents cited by that proceeding's steps. Each result's linked-proceeding preview can be expanded with `bundestag_get_document` in proceedings mode.
+- `kind` is `paper` (Drucksache) or `protocol` (Plenarprotokoll); filter by `term`, `chamber`, `documentNumber` (`20/1234`, `1050`, or a designation such as `BT-Drucksache 20/6875` or `BR-Drs. zu702/26`), and date or update-time bounds. `title`, `documentType`, `originator`, and `leadMinistry` apply to papers only
+- `proceedingId` returns the documents that proceeding's steps cite, with `proceedingFound` and `verifiedProceedingId`
+- Rows carry a `citation` with the official `designation` and PDF URL, plus DIP's abbreviated `linkedProceedingPreview` and the full `linkedProceedingCount`; `bundestag_get_document` in `proceedings` mode lists every link. Papers can also carry ministries, attachment text and an author preview with a separate full count
+
+---
 
 ### `bundestag_get_document` <sub>tool</sub>
 
-- Supply the `kind` and `documentId`, or the kind and a chamber-qualified `documentNumber` such as `BR-PlPr. 1099`. A bare number requires `chamber`. Use `term` to disambiguate a number when needed.
-- Omit page selectors for whole-document DIP text. For a step citation, pass its `positionId` with the cited document. This reads the cited printed pages from the official PDF, including any other material on those pages. For a known protocol citation, set `startPage` and optionally `endPage` for an inclusive printed range.
-- Try `{"kind":"protocol","documentId":"5693","positionId":"665933"}` for a step in proceeding `318941`. The text begins on printed page 27001, physical PDF page 93. For a Bundesrat example, position `666674` in proceeding `319454` cites protocol `5694` starting on printed page 469, physical PDF page 11.
-- Text chunks default to 8,000 Unicode code points, with a maximum of 40,000 per call. Repeat the same selection with `nextOffsetChars` as `offsetChars` and include the returned `textRevision`. If the revision changes, restart at offset zero.
-- An unavailable-text result includes a reason and preserves the citation. Open the official PDF when it is linked. Image-only pages require reading the PDF directly because this server does no OCR.
-- Use `mode: "proceedings"` and follow `nextCursor` to list the document's linked proceedings.
+- `kind` plus `documentId`, or `documentNumber` with `chamber` (a designation such as `BR-PlPr. 1050` carries both); `term` narrows a reused number, and more than one match fails as `ambiguous_document` with the candidate IDs
+- `mode: "text"` (default) reads whole-document DIP text, the full printed pages a step cites (`positionId`), or a printed range from either a paper or a protocol (`startPage`, optional `endPage`). Printed pages come from the official PDF as `pages`, each with `printedPage` and `physicalPage`; text that can't be read comes back as `textStatus: "unavailable"` with a `textUnavailableReason` and the citation
+- Text arrives 8,000 Unicode code points at a time by default, up to 40,000 via `limitChars`; continue with `nextOffsetChars` as `offsetChars` and the returned `textRevision`. `mode: "proceedings"` pages every linked proceeding instead
+
+---
 
 ### `bundestag_search_activities` <sub>tool</sub>
 
-Supply `personId`, `personName`, or `proceedingId`. Filter by activity type, term, or date. Results carry document references and printed pages when DIP supplies them. Resolve the person first when a name is ambiguous.
+- Select by `personId` or surname-first `personName`, by `proceedingId`, or by `documentKind` and `documentId` from `bundestag_search_documents`. Combine these filters to find one person's contribution to a document or proceeding. Narrow by `activityType` (such as `Rede`), `term`, or date and update-time bounds
+- Rows carry `activityType`, `personId`, `date`, a `documentCitation` with printed pages where DIP has one. For a speech, pass `documentCitation.activityPage` as `startPage` to read its opening page. The citation's `startPage` and `endPage` span the enclosing step. Results also include DIP's abbreviated `linkedProceedingPreview` with `linkedProceedingCount`; a `proceedingId` search adds `proceedingFound` and `verifiedProceedingId`
+
+---
 
 ### `bundestag_search_persons` <sub>tool</sub>
 
-Search a surname or a surname-first full name, or list people by term. The optional `role` filter matches German DIP values such as `MdB`. With a term and role, the same role record must match both.
+- `name` (a surname, or surname first as in `Schmidt, Anna`) or `term` is required; `role` matches an exact German function or qualifier such as `MdB`. For a person-level match, `term` establishes that DIP indexes the person in that term. For a nested role match, the role itself must cover the term
+- Rows carry the person `id` for `bundestag_search_activities`, name parts, `terms`, and available person-level functions, factions, ministries, states, and constituency details. The separate `roles` records retain their own term associations
+
+---
 
 ### `bundestag_list_reference` <sub>tool</sub>
 
-Choose `terms`, `proceedingTypes`, `consultationStatuses`, `subjectAreas`, `documentTypes`, `activityTypes`, `personRoles`, `identifiers`, or `attribution`. Vocabulary lists give examples with English glosses.
+- One `topic` per call: `terms`, `proceedingTypes`, `consultationStatuses`, `subjectAreas`, `documentTypes`, `activityTypes`, `personRoles`, `identifiers`, or `attribution`
+- Static data with no DIP call: official term dates, German filter examples with English glosses (other DIP values work too), identifier and citation formats, and the DIP reuse terms
 
 ## Features
 
-Built on [`@cyanheads/mcp-ts-core`](https://github.com/cyanheads/mcp-ts-core) with stdio and Streamable HTTP transports, pluggable authentication, swappable storage, structured logging, and optional OpenTelemetry tracing.
+Built on [`@cyanheads/mcp-ts-core`](https://github.com/cyanheads/mcp-ts-core): stdio and Streamable HTTP transports, pluggable auth (`none` / `jwt` / `oauth`), swappable storage (`in-memory`, `filesystem`, `Supabase`, `Cloudflare KV/R2/D1`), structured logging with optional OpenTelemetry tracing.
 
-- List calls default to 20 records and accept up to 100. Repeat the same filters with `nextCursor` as `cursor` until no continuation remains. A filtered page can be empty and still have a continuation.
-- Cursors are valid for up to 15 minutes on the server instance that issued them. A restart, a request routed to a different replica, or eviction of older cursors can invalidate them sooner. If you receive `invalid_cursor`, restart the same search without the cursor.
-- Responses preserve DIP provenance, German source wording, and official citations where available. The underlying records are available free of charge from Deutscher Bundestag/Bundesrat – DIP. See the [DIP reuse terms](https://dip.bundestag.de/documents/nutzungsbedingungen_dip.pdf).
-- Data is limited to DIP and its cited official PDFs. Roll-call ballots, consolidated statute text, audiovisual archives, separate open-data exports, and PDF OCR are outside this server's scope.
+DIP-specific:
+
+- Read-only client for the DIP API v1: a shared queue of up to 8 concurrent requests, retries on network errors and 408, 429, 500, 502, 503, and 504 responses with a capped `Retry-After`, and a 24 s deadline per DIP lookup
+- Strict inputs: unknown arguments are rejected, and each filter maps explicitly to its DIP parameter, because DIP ignores parameters it doesn't recognize
+- List calls return up to 100 rows (default 20). Oversized row or text requests return a `limitNotice` with the serving cap. Repeat the same filters with `nextCursor` as `cursor` until none comes back; a page can be empty and still carry a cursor while a filter or proceeding join scans ahead. Cursors live for up to 15 minutes in the memory of the instance that issued them; after a restart, on another replica, or once evicted, the call fails as `invalid_cursor`; rerun the search without it
+- Printed pages are read from the official PDF on `dserver.bundestag.de` (16 MiB and 15 s limits, two active reads and four waiting) by a parser in a separate process, which matches each printed page number to its physical page from the PDF itself. Successful selections are cached by URL and printed range for up to five minutes, across at most 32 selections and an 8 MiB cache budget. There is no OCR
+- Scope is DIP and its official PDFs: no roll-call ballots, consolidated statute text, audio or video, or the Bundestag's separate open-data exports
+
+Agent-friendly output:
+
+- Provenance: every response carries `source`, `sourceUrl`, and `reuse`, DIP results add a `processing` note on what the server changed, and documents carry their official `designation` (`BT-Drs. 21/3794`, `BR-PlPr. 1050`) and PDF links
+- Discriminated results: `found: false` with `guidance` for a missing proceeding or document, and `textStatus: "unavailable"` with a typed `textUnavailableReason` that keeps the citation
+- Exact totals only: `totalCount` appears when it is exact, `candidateCount` (scoped to DIP endpoint results) when a local filter applies, and DIP's abbreviated `linkedProceedingPreview` stays separate from `linkedProceedingCount`
+- Typed errors whose recovery hints name the next tool, such as `invalid_reference`, `ambiguous_document` (with candidate IDs), `position_document_mismatch`, and `text_changed`
 
 ## Getting started
 
-The npm install requires Node.js 24 or later. Get a current public API key from the [DIP API help page](https://dip.bundestag.de/%C3%BCber-dip/hilfe/api), or use your personal key. Set `BUNDESTAG_API_KEY` in your shell before running the command.
+Add it to Claude Code:
 
 ```sh
-claude mcp add -e "BUNDESTAG_API_KEY=$BUNDESTAG_API_KEY" germany-parliament-mcp-server -- npx -y @cyanheads/germany-parliament-mcp-server
+claude mcp add germany-parliament-mcp-server -e BUNDESTAG_API_KEY=your-key -- npx -y @cyanheads/germany-parliament-mcp-server
 ```
 
-For other MCP clients, add the following configuration and replace `YOUR_DIP_KEY` with your key.
+For other clients, add this to the MCP config file:
 
 ```json
 {
@@ -89,69 +125,95 @@ For other MCP clients, add the following configuration and replace `YOUR_DIP_KEY
     "germany-parliament-mcp-server": {
       "command": "npx",
       "args": ["-y", "@cyanheads/germany-parliament-mcp-server"],
-      "env": { "BUNDESTAG_API_KEY": "YOUR_DIP_KEY" }
+      "env": { "BUNDESTAG_API_KEY": "your-key" }
     }
   }
 }
 ```
 
-The Claude Desktop bundle prompts for the DIP key at installation.
+The [DIP API help page](https://dip.bundestag.de/%C3%BCber-dip/hilfe/api) publishes a current public key, which DIP replaces from time to time; DIP also issues personal keys on request. For Docker or a source build, see [Running the server](#running-the-server).
 
 ## Configuration
 
 | Variable | Description | Default |
 |:---|:---|:---|
-| `BUNDESTAG_API_KEY` | Required DIP API key | — |
-| `MCP_TRANSPORT_TYPE` | `stdio` or `http` | `stdio` |
-| `MCP_HTTP_HOST` | HTTP bind address | `127.0.0.1` |
-| `MCP_HTTP_PORT` | HTTP listen port | `3010` |
-| `MCP_HTTP_ENDPOINT_PATH` | Streamable HTTP endpoint path | `/mcp` |
-| `MCP_USAGE_REPORTING` | Opt in to sending aggregate tool-call counts to the maintainer | `false` |
+| `BUNDESTAG_API_KEY` | **Required.** DIP API key. When DIP replaces its public key, the old one fails as `dip_unauthorized`: set the current key and restart. | — |
+| `MCP_TRANSPORT_TYPE` | Transport: `stdio` or `http`. | `stdio` |
+| `MCP_HTTP_PORT` | HTTP server port. | `3010` |
+| `MCP_SESSION_MODE` | HTTP session mode: `stateless`, `stateful`, or `auto`. | `stateless` |
+| `MCP_AUTH_MODE` | Authentication: `none`, `jwt`, or `oauth`. | `none` |
+| `MCP_LOG_LEVEL` | Log level (`debug`, `info`, `warning`, `error`, etc.). | `info` |
+| `LOGS_DIR` | Directory for log files (Node.js only). | `<app-root>/logs` |
+| `STORAGE_PROVIDER_TYPE` | Storage backend: `in-memory`, `filesystem`, `supabase`, `cloudflare-kv/r2/d1`. | `in-memory` |
+| `OTEL_ENABLED` | Enable [OpenTelemetry](https://github.com/cyanheads/mcp-ts-core/tree/main/docs/telemetry). | `false` |
+| `MCP_USAGE_REPORTING` | Set `true` to send the maintainer a summary of tool-call counts, latencies, and failure reasons, daily and at shutdown. Arguments, outputs, and error messages are never sent. | `false` |
 
-See [`.env.example`](./.env.example) for authentication, storage, and telemetry settings. If DIP rejects a stale key, replace it and restart the server.
+See [`.env.example`](./.env.example) for every server setting and the common framework overrides.
 
 ## Running the server
 
-### From source
+### Local development
 
-With Bun 1.4.4+ and Node.js 24+, copy `.env.example` to `.env` and set `BUNDESTAG_API_KEY`.
+Requires [Bun v1.4.4](https://bun.sh/) or higher (or Node.js v24+).
 
-```sh
-bun install
-bun run build
-bun run start:stdio
-```
+- **Clone and install**:
 
-Use `bun run start:http` to serve Streamable HTTP at `http://127.0.0.1:3010/mcp` with the default bind settings.
+  ```sh
+  git clone https://github.com/cyanheads/germany-parliament-mcp-server.git
+  cd germany-parliament-mcp-server && bun install
+  cp .env.example .env   # set BUNDESTAG_API_KEY
+  ```
+
+- **Build and run the production version**:
+
+  ```sh
+  # One-time build
+  bun run rebuild
+
+  # Run the built server
+  bun run start:http
+  # or
+  bun run start:stdio
+  ```
+
+- **Run checks and tests**:
+  ```sh
+  bun run devcheck  # Lints, formats, type-checks, and more
+  bun run test      # Runs the test suite
+  ```
 
 ### Docker
 
 ```sh
-docker run --rm -p 127.0.0.1:3010:3010 -e BUNDESTAG_API_KEY ghcr.io/cyanheads/germany-parliament-mcp-server:latest
+docker run --rm -e BUNDESTAG_API_KEY=your-key -p 127.0.0.1:3010:3010 ghcr.io/cyanheads/germany-parliament-mcp-server:latest
 ```
 
-Export `BUNDESTAG_API_KEY` in your shell before running Docker. The image defaults to HTTP. For a local image, run `docker build -t germany-parliament-mcp-server .` and use that image name in the run command.
+The image defaults to HTTP transport, stateless session mode, and logs to `/var/log/germany-parliament-mcp-server`. To run it over stdio from an MCP client, use `"command": "docker"` with `"args": ["run", "-i", "--rm", "-e", "MCP_TRANSPORT_TYPE=stdio", "-e", "BUNDESTAG_API_KEY", "ghcr.io/cyanheads/germany-parliament-mcp-server:latest"]` and the key in the client's `env`. To build locally, `docker build -t germany-parliament-mcp-server .`; OpenTelemetry peer dependencies are installed by default — build with `--build-arg OTEL_ENABLED=false` to omit them.
 
 ## Project structure
 
 | Directory | Purpose |
 |:---|:---|
-| `src/mcp-server/tools` | Tool definitions and document selectors |
-| `src/services/dip` | DIP client, filters, joins, and pagination |
-| `src/services/pdf` | Printed-page mapping and PDF text extraction |
-| `src/dip-records` | DIP record schemas and normalized citations |
-| `src/reference` | Parliamentary terms, vocabulary, and citation guidance |
-| `tests/` | Tool, DIP service, and PDF tests |
-
-See [`docs/tree.md`](./docs/tree.md) for the full tree.
+| `src/mcp-server/tools` | Tool definitions (`*.tool.ts`), with shared input fields, document-designation parsing, and text windowing. |
+| `src/services/dip` | DIP API service — request queue and retries, filter mapping, proceeding joins, and in-memory cursor checkpoints. |
+| `src/services/pdf` | Official-PDF reader — printed-to-physical page mapping and text extraction in a separate process. |
+| `src/dip-records` | DIP record schemas, their projection to English field names, and document citations. |
+| `src/reference` | Term dates, German filter examples, identifier formats, and reuse terms served by `bundestag_list_reference`. |
+| `src/config` | `BUNDESTAG_API_KEY` parsing and validation with Zod. |
+| `tests/` | Unit and integration tests for the tools, the DIP service, and PDF reading. |
 
 ## Development guide
 
-See [`CLAUDE.md`](./CLAUDE.md) for development guidelines and [`docs/design.md`](./docs/design.md) for domain design. Register tools in `src/index.ts` and validate DIP records at the service boundary. Keep missing upstream fields absent and preserve the same data in both MCP output surfaces.
+See [`CLAUDE.md`](./CLAUDE.md) for development guidelines and architectural rules. The short version:
+
+- Handlers throw, framework catches — no `try/catch` in tool logic
+- Use `ctx.log` for logging, `ctx.state` for storage
+- Register new tools in the `createApp()` `tools` array in `src/index.ts`
+- Wrap external API calls: validate raw → normalize to domain type → return output schema; never fabricate missing fields
 
 ## Contributing
 
-Issues are welcome. Run checks and tests before submitting.
+Issues are welcome. Run checks and tests before submitting:
 
 ```sh
 bun run devcheck

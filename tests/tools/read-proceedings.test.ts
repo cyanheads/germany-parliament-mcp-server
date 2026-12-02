@@ -248,7 +248,7 @@ it('validates ID and row limits before making a request', async () => {
     error: { data: { reason: 'invalid_reference' } },
   });
   expect(text(invalidId)).toContain('bundestag_list_reference');
-  for (const limit of [0, 101]) {
+  for (const limit of [0, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
     const result = await read({ proceedingId: '404', limit });
     expect(result.isError).toBe(true);
     expect(text(result)).toContain('limit');

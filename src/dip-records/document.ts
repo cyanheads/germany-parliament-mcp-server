@@ -34,6 +34,38 @@ export const documentSchema = identitySchema
     updatedAt: z.string().describe('DIP record update timestamp.'),
     term: z.number().int().optional().describe('Bundestag electoral term.'),
     originators: z.array(originatorSchema).optional().describe('Corporate originators.'),
+    ministries: z
+      .array(
+        z
+          .object({
+            name: z.string().optional().describe('German ministry name.'),
+            lead: z.boolean().optional().describe('Whether DIP identifies the ministry as a lead.'),
+          })
+          .describe('Ministry associated with the paper.'),
+      )
+      .optional()
+      .describe('Ministries associated with the paper.'),
+    authorPreview: z
+      .array(
+        z
+          .object({
+            personId: z
+              .string()
+              .optional()
+              .describe('DIP person ID for bundestag_search_activities.'),
+            title: z.string().optional().describe('Full author title as recorded by DIP.'),
+            name: z.string().optional().describe('Author name as displayed by DIP.'),
+          })
+          .describe('Author in DIP’s displayed paper preview.'),
+      )
+      .optional()
+      .describe('Embedded DIP preview of paper authors.'),
+    authorCount: z
+      .number()
+      .int()
+      .nonnegative()
+      .optional()
+      .describe('Total paper authors reported by DIP.'),
     citation: citationSchema
       .extend({
         documentId: z.string().describe('DIP document ID.'),
@@ -41,6 +73,10 @@ export const documentSchema = identitySchema
         publisher: z.string().describe('DIP publisher code.'),
         documentNumber: z.string().describe('DIP document number.'),
         designation: z.string().describe('Publisher-qualified parliamentary citation.'),
+        attachments: z
+          .string()
+          .optional()
+          .describe('Verbatim attachment note from the paper citation.'),
       })
       .describe('Official document reference and available source URLs.'),
     linkedProceedingPreview: z
@@ -56,7 +92,7 @@ export const documentSchema = identitySchema
   })
   .describe('Printed paper or plenary protocol with its official citation.');
 
-export const rawDocumentSchema = rawIdentitySchema.extend({
+const rawDocumentSchema = rawIdentitySchema.extend({
   dokumentart: sourceDocumentKindSchema,
   dokumentnummer: z.string(),
   drucksachetyp: z.string().nullish(),
@@ -65,15 +101,27 @@ export const rawDocumentSchema = rawIdentitySchema.extend({
   aktualisiert: z.string(),
   wahlperiode: z.number().int().nullish(),
   urheber: z.array(rawOriginatorSchema).nullish(),
-  fundstelle: rawCitationSchema.nullish(),
+  fundstelle: rawCitationSchema.extend({ anlagen: z.string().nullish() }).nullish(),
+  ressort: z
+    .array(z.object({ titel: z.string().nullish(), federfuehrend: z.boolean().nullish() }))
+    .nullish(),
+  autoren_anzeige: z
+    .array(
+      z.object({
+        id: z.string().nullish(),
+        titel: z.string().nullish(),
+        title: z.string().nullish(),
+        autor_titel: z.string().nullish(),
+      }),
+    )
+    .nullish(),
+  autoren_anzahl: z.number().int().nonnegative().nullish(),
   vorgangsbezug: z.array(rawLinkedProceedingSchema).nullish(),
   vorgangsbezug_anzahl: z.number().int().nonnegative().nullish(),
 });
 
 /** Projects paper or protocol metadata with DIP's source link total. */
-export function projectDocument(
-  raw: z.infer<typeof rawDocumentSchema>,
-): z.infer<typeof documentSchema> {
+function projectDocument(raw: z.infer<typeof rawDocumentSchema>): z.infer<typeof documentSchema> {
   const kind = documentKind(raw.dokumentart);
   return {
     id: raw.id,
@@ -86,6 +134,16 @@ export function projectDocument(
     updatedAt: raw.aktualisiert,
     term: raw.wahlperiode ?? undefined,
     originators: raw.urheber?.map(projectOriginator),
+    ministries: raw.ressort?.map((entry) => ({
+      name: entry.titel ?? undefined,
+      lead: entry.federfuehrend ?? undefined,
+    })),
+    authorPreview: raw.autoren_anzeige?.map((entry) => ({
+      personId: entry.id ?? undefined,
+      title: entry.titel ?? entry.title ?? undefined,
+      name: entry.autor_titel ?? undefined,
+    })),
+    authorCount: raw.autoren_anzahl ?? undefined,
     citation: {
       ...projectCitation(raw.fundstelle ?? {}),
       documentId: raw.id,
@@ -94,6 +152,7 @@ export function projectDocument(
       documentNumber: raw.dokumentnummer,
       designation: documentDesignation(raw.herausgeber, kind, raw.dokumentnummer),
       date: raw.datum,
+      attachments: raw.fundstelle?.anlagen ?? undefined,
     },
     linkedProceedingPreview: raw.vorgangsbezug?.map(projectLinkedProceeding),
     linkedProceedingCount: raw.vorgangsbezug_anzahl ?? undefined,

@@ -56,13 +56,13 @@ it('provides canonical number examples and reusable attribution', async () => {
   const identifiers = await runToolContract(listReference, { topic: 'identifiers' });
   expect(identifiers.structuredContent).toMatchObject({
     identifiers: expect.arrayContaining([
-      expect.objectContaining({ example: 'BR-Drs. zu905/26' }),
-      expect.objectContaining({ example: 'BR-PlPr. 1099' }),
+      expect.objectContaining({ example: 'BR-Drs. zu702/26' }),
+      expect.objectContaining({ example: 'BR-PlPr. 1050' }),
       expect.objectContaining({ example: 'BT-PlPr. 19/219' }),
     ]),
   });
-  expect(text(identifiers)).toContain('zu905/26');
-  expect(text(identifiers)).toContain('1099');
+  expect(text(identifiers)).toContain('zu702/26');
+  expect(text(identifiers)).toContain('1050');
   const attribution = await runToolContract(listReference, { topic: 'attribution' });
   expect(attribution.structuredContent).toMatchObject({
     source: 'Deutscher Bundestag/Bundesrat – DIP',

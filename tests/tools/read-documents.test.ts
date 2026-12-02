@@ -1,8 +1,9 @@
 /** Tests for document identity, citation, Unicode text and reverse traversal. */
 
 import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { getDocument } from '@/mcp-server/tools/definitions/get-document.tool.js';
+import { disposePrintedPages } from '@/services/pdf/read-printed-pages.js';
 import {
   continuation,
   date,
@@ -15,6 +16,7 @@ import {
 import { pdfResponse, syntheticPdf } from '../helpers/synthetic-pdf.js';
 
 const fetchDip = useDip();
+afterEach(disposePrintedPages);
 const pdfUrl = 'https://dserver.bundestag.de/btd/21/000/2100123.pdf';
 const protocolPdfUrl = 'https://dserver.bundestag.de/brp/1099.pdf';
 const paper = {
@@ -119,8 +121,7 @@ it('reads and resumes the verified pages of a cited document', async () => {
     .mockResolvedValueOnce(Response.json(position))
     .mockResolvedValueOnce(pdfResponse(bytes))
     .mockResolvedValueOnce(Response.json(paper))
-    .mockResolvedValueOnce(Response.json(position))
-    .mockResolvedValueOnce(pdfResponse(bytes));
+    .mockResolvedValueOnce(Response.json(position));
   const input = { kind: 'paper', documentId: '101', positionId: '303' } as const;
   const first = await read({ ...input, offsetChars: 1, limitChars: 4 });
   expectJsonParity(first);
@@ -164,6 +165,9 @@ it('reads and resumes the verified pages of a cited document', async () => {
     textRevision,
   });
   expect(second.structuredContent).not.toHaveProperty('nextOffsetChars');
+  expect(
+    fetchDip.mock.calls.filter(([url]) => new URL(url).hostname === 'dserver.bundestag.de'),
+  ).toHaveLength(1);
 });
 
 it('reads a direct printed page of a protocol without retrieving DIP full text', async () => {
@@ -250,9 +254,7 @@ it.each([
   { documentNumber: '21/123' },
   { documentId: '101', documentNumber: '21/123', chamber: 'BT' },
   { documentId: '101', term: 21 },
-  { documentId: '101', mode: 'proceedings', offsetChars: 0 },
-  { documentId: '101', limit: 1 },
-] as const)('rejects conflicting selectors or mode arguments before HTTP (%j)', async (input) => {
+] as const)('rejects conflicting document references before HTTP (%j)', async (input) => {
   expectFailure(
     await read({ kind: 'paper', ...input }),
     'invalid_reference',
@@ -276,11 +278,9 @@ it.each([
   { startPage: 8, endPage: 7 },
   { endPage: 8 },
   { positionId: '303', startPage: 7 },
-  { kind: 'paper', startPage: 7 },
-  { mode: 'proceedings', startPage: 7 },
 ] as const)('rejects an invalid printed-page selector before HTTP (%j)', async (input) => {
   const result = await read({ kind: 'protocol', documentId: '202', ...input });
-  expectFailure(result, 'invalid_reference', 'bundestag_list_reference');
+  expectFailure(result, 'invalid_selector', 'startPage');
   expect(fetchDip).not.toHaveBeenCalled();
 });
 
@@ -358,11 +358,30 @@ it('reports an empty by-number lookup without requesting text', async () => {
   ]);
 });
 
-it('rejects a character limit above the cap before HTTP', async () => {
-  const result = await read({ kind: 'paper', documentId: '101', limitChars: 40_001 });
-  expect(result.isError).toBe(true);
-  expect(text(result)).toContain('limitChars');
-  expect(fetchDip).not.toHaveBeenCalled();
+it('caps oversized Unicode windows and resumes at the first unserved code point', async () => {
+  const input = { kind: 'paper', documentId: '101', limitChars: 40_001 } as const;
+  const record = { ...paper, text: `${'🗳'.repeat(40_000)}Z` };
+  for (let i = 0; i < 2; i++) {
+    fetchDip
+      .mockResolvedValueOnce(Response.json(paper))
+      .mockResolvedValueOnce(Response.json(record));
+  }
+  const first = await read(input);
+  expectJsonParity(first);
+  expect(first.structuredContent).toMatchObject({
+    text: '🗳'.repeat(40_000),
+    nextOffsetChars: 40_000,
+    limitNotice: expect.stringContaining('40000'),
+  });
+  const { nextOffsetChars, textRevision } = getDocument.output.parse(first.structuredContent);
+  const last = await read({ ...input, offsetChars: nextOffsetChars, textRevision });
+  expectJsonParity(last);
+  expect(last.structuredContent).toMatchObject({
+    text: 'Z',
+    endOffsetChars: 40_001,
+    limitNotice: expect.stringContaining('40000'),
+  });
+  expect(last.structuredContent).not.toHaveProperty('nextOffsetChars');
 });
 
 it('rejects a text record with a conflicting number', async () => {
@@ -393,6 +412,32 @@ it('reports ambiguity found across upstream pages', async () => {
   });
   expect(fetchDip.mock.calls[1]?.[0].searchParams.get('cursor')).toBe('next');
   expect(fetchDip).toHaveBeenCalledTimes(2);
+});
+
+it('reports ambiguity when the second match arrives on a page fetched as the deadline passes', async () => {
+  const now = performance.now.bind(performance);
+  let late = false;
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now() + (late ? 60_000 : 0));
+  fetchDip.mockResolvedValueOnce(page([paper], 'next', 2)).mockImplementationOnce(async () => {
+    late = true;
+    return page([{ ...paper, id: '102', wahlperiode: 20 }], 'end', 2);
+  });
+  try {
+    const result = await read({ kind: 'paper', documentNumber: '21/123', chamber: 'BT' });
+    expectFailure(result, 'ambiguous_document', 'bundestag_search_documents');
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        data: {
+          candidates: [
+            { documentId: '101', term: 21 },
+            { documentId: '102', term: 20 },
+          ],
+        },
+      },
+    });
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 it('resolves a unique document after an earlier candidate page and a repeated exact match', async () => {

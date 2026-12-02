@@ -66,6 +66,27 @@ export const proceedingSchema = proceedingSummarySchema.extend({
     .string()
     .optional()
     .describe('European Commission staff document reference.'),
+  consentRequirement: z
+    .array(z.string())
+    .optional()
+    .describe('Verbatim Bundesrat consent requirements and their sources.'),
+  linkedProceedings: z
+    .array(
+      z
+        .object({
+          id: z.string().describe('DIP proceeding ID for bundestag_get_proceeding.'),
+          title: z.string().describe('German title of the linked proceeding.'),
+          relation: z
+            .string()
+            .describe('DIP wording for the relationship to the linked proceeding.'),
+          term: z.number().int().describe('Bundestag electoral term of the linked proceeding.'),
+        })
+        .describe('Explicit link to a related proceeding.'),
+    )
+    .optional()
+    .describe('Proceedings with an explicit relationship recorded by DIP.'),
+  note: z.string().optional().describe('Verbatim DIP notice about the proceeding.'),
+  archiveReference: z.string().optional().describe('DIP archive reference.'),
   entryIntoForce: z
     .array(
       z
@@ -79,7 +100,7 @@ export const proceedingSchema = proceedingSummarySchema.extend({
     .describe('Dates and notes for entry into force.'),
 });
 
-export const rawProceedingSchema = rawLinkedProceedingSchema.extend({
+const rawProceedingSchema = rawLinkedProceedingSchema.extend({
   wahlperiode: z.number().int(),
   initiative: z.array(z.string()).nullish(),
   beratungsstand: z.string().nullish(),
@@ -121,13 +142,26 @@ const rawProceedingDetailSchema = rawProceedingSchema.extend({
   ratsdok: z.string().nullish(),
   kom: z.string().nullish(),
   sek: z.string().nullish(),
+  zustimmungsbeduerftigkeit: z.array(z.string()).nullish(),
+  vorgang_verlinkung: z
+    .array(
+      z.object({
+        id: z.string(),
+        titel: z.string(),
+        verweisung: z.string(),
+        wahlperiode: z.number().int(),
+      }),
+    )
+    .nullish(),
+  mitteilung: z.string().nullish(),
+  archiv: z.string().nullish(),
   inkrafttreten: z
     .array(z.object({ datum: z.string().nullish(), erlaeuterung: z.string().nullish() }))
     .nullish(),
 });
 
 /** Projects searchable proceeding metadata. */
-export function projectProceedingSummary(
+function projectProceedingSummary(
   raw: z.infer<typeof rawProceedingSchema>,
 ): z.infer<typeof proceedingSummarySchema> {
   return {
@@ -156,7 +190,7 @@ export function projectProceedingSummary(
 }
 
 /** Adds the source detail fields to a proceeding summary. */
-export function projectProceeding(
+function projectProceeding(
   raw: z.infer<typeof rawProceedingDetailSchema>,
 ): z.infer<typeof proceedingSchema> {
   return {
@@ -171,6 +205,15 @@ export function projectProceeding(
     councilDocumentNumber: raw.ratsdok ?? undefined,
     commissionDocumentNumber: raw.kom ?? undefined,
     commissionStaffDocumentNumber: raw.sek ?? undefined,
+    consentRequirement: raw.zustimmungsbeduerftigkeit ?? undefined,
+    linkedProceedings: raw.vorgang_verlinkung?.map((entry) => ({
+      id: entry.id,
+      title: entry.titel,
+      relation: entry.verweisung,
+      term: entry.wahlperiode,
+    })),
+    note: raw.mitteilung ?? undefined,
+    archiveReference: raw.archiv ?? undefined,
     entryIntoForce: raw.inkrafttreten?.map((entry) => ({
       date: entry.datum ?? undefined,
       explanation: entry.erlaeuterung ?? undefined,

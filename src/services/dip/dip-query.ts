@@ -30,6 +30,7 @@ const fields = {
     descriptor: 'f.deskriptor',
     gestaNumber: 'f.gesta',
     councilDocumentNumber: 'f.ratsdok',
+    commissionDocumentNumber: 'f.kom',
     promulgationCitation: 'f.verkuendung_fundstelle',
     paperId: 'f.drucksache',
     protocolId: 'f.plenarprotokoll',
@@ -46,6 +47,8 @@ const fields = {
   aktivitaet: {
     personId: 'f.person_id',
     personName: 'f.person',
+    paperId: 'f.drucksache',
+    protocolId: 'f.plenarprotokoll',
     term: 'f.wahlperiode',
     activityType: null,
     ...dates,
@@ -65,6 +68,14 @@ export function normalizeDipId(id: string): string {
 /** Normalize a surname-first phrase to DIP's space-delimited syntax. */
 export function normalizeDipPersonName(name: string): string {
   return name.replaceAll(',', ' ').trim().replace(/\s+/gu, ' ');
+}
+
+/** Search both modern DIP spellings, preserving historical and revision references exactly. */
+function commissionReferences(value: string): string[] {
+  const modern = /^(?:[CK]OM\s*)?\(([0-9]{4})\)\s*([0-9]+)(?:\s*(?:final|endg\.))?$/iu.exec(value);
+  if (!modern) return [value];
+  const [, year, number] = modern;
+  return [`(${year}) ${number} endg.`, `(${year})${number} endg.`];
 }
 
 /** Build deterministic upstream parameters and a fingerprint input including local filters. */
@@ -88,8 +99,15 @@ export function dipQuery(
     if (name === 'name' || name === 'personName') value = normalizeDipPersonName(value);
     binding.append(name, value);
     if (param === null) continue;
-    params.append(param, value);
-    if (name !== 'paperId' && name !== 'protocolId' && name !== 'proceedingId')
+    if (name === 'commissionDocumentNumber') {
+      for (const reference of commissionReferences(value)) params.append(param, reference);
+    } else {
+      params.append(param, value);
+    }
+    if (
+      route === 'aktivitaet' ||
+      (name !== 'paperId' && name !== 'protocolId' && name !== 'proceedingId')
+    )
       callerFilters = true;
   }
   return { params, binding: binding.toString(), callerFilters };

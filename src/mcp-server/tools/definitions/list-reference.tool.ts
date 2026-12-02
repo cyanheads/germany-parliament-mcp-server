@@ -5,10 +5,10 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
-import { bundestagTerms } from '../../../reference/bundestag-terms.js';
-import { dipGuide } from '../../../reference/dip-guide.js';
-import { dipVocabularies } from '../../../reference/dip-vocabularies.js';
-import { DIP_ATTRIBUTION } from '../../../services/dip/dip-contract.js';
+import { bundestagTerms } from '@/reference/bundestag-terms.js';
+import { dipGuide } from '@/reference/dip-guide.js';
+import { dipVocabularies } from '@/reference/dip-vocabularies.js';
+import { DIP_ATTRIBUTION } from '@/services/dip/dip-contract.js';
 
 const topicSchema = z.enum([
   'terms',
@@ -24,7 +24,7 @@ const topicSchema = z.enum([
 
 /** Return one static reference topic without querying DIP. */
 export const listReference = tool('bundestag_list_reference', {
-  title: 'List Bundestag and DIP reference data',
+  title: 'List Bundestag and DIP Reference Data',
   description:
     'Look up Bundestag term dates, German DIP filter examples, identifier and citation formats, or source attribution and reuse terms. Use the German values in Bundestag search tools.',
   annotations: {

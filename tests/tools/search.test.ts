@@ -124,7 +124,7 @@ describe('proceeding search', () => {
     { updatedFrom: '2025-04-01T08:00:00' },
     { updatedFrom: '2025-04-01T08:00:00Z', updatedTo: '2025-04-01T08:00:00+02:00' },
     { chamber: 'BT' },
-    { limit: 101 },
+    { limit: Number.MAX_SAFE_INTEGER + 1 },
   ])('rejects malformed filters %j before network I/O', async (input) => {
     const result = await runToolContract(searchProceedings, input);
     expect(result).toMatchObject({
@@ -728,40 +728,50 @@ describe('search continuations', () => {
     });
   });
 
-  it('returns 100 matches at the page cap and preserves the exact count on the last short page', async () => {
-    fetchDip
-      .mockResolvedValueOnce(
-        page(
-          Array.from({ length: 100 }, (_, i) => proceeding(String(i + 1))),
-          'first',
-          101,
-        ),
-      )
-      .mockResolvedValueOnce(page([proceeding('101')], 'last', 101))
-      .mockResolvedValueOnce(page([], 'last', 101));
-    const first = await runToolContract(searchProceedings, { limit: 100 });
-    expect(first.structuredContent).toMatchObject({
-      returnedCount: 100,
-      matchedSoFar: 100,
-      totalCount: 101,
-    });
-    expect(
-      searchProceedings.output.parse(first.structuredContent).items.map((row) => row.id),
-    ).toEqual(Array.from({ length: 100 }, (_, i) => String(i + 1)));
-    const second = await runToolContract(searchProceedings, {
-      limit: 100,
-      cursor: continuation(first),
-    });
-    expect(second.structuredContent).toMatchObject({
-      returnedCount: 1,
-      matchedSoFar: 101,
-      totalCount: 101,
-      items: [{ id: '101' }],
-    });
-    expect(second.structuredContent).not.toHaveProperty('nextCursor');
-    expectJsonParity(first);
-    expectJsonParity(second);
-  });
+  it.each([100, 101])(
+    'serves at most 100 matches for limit %i and continues to the last short page',
+    async (limit) => {
+      fetchDip
+        .mockResolvedValueOnce(
+          page(
+            Array.from({ length: 100 }, (_, i) => proceeding(String(i + 1))),
+            'first',
+            101,
+          ),
+        )
+        .mockResolvedValueOnce(page([proceeding('101')], 'last', 101))
+        .mockResolvedValueOnce(page([], 'last', 101));
+      const first = await runToolContract(searchProceedings, { limit });
+      expect(first.structuredContent).toMatchObject({
+        returnedCount: 100,
+        matchedSoFar: 100,
+        totalCount: 101,
+      });
+      expect(
+        searchProceedings.output.parse(first.structuredContent).items.map((row) => row.id),
+      ).toEqual(Array.from({ length: 100 }, (_, i) => String(i + 1)));
+      const second = await runToolContract(searchProceedings, {
+        limit,
+        cursor: continuation(first),
+      });
+      expect(second.structuredContent).toMatchObject({
+        returnedCount: 1,
+        matchedSoFar: 101,
+        totalCount: 101,
+        items: [{ id: '101' }],
+      });
+      expect(second.structuredContent).not.toHaveProperty('nextCursor');
+      for (const result of [first, second]) {
+        if (limit === 100) expect(result.structuredContent).not.toHaveProperty('limitNotice');
+        else
+          expect(result.structuredContent).toMatchObject({
+            limitNotice: expect.stringContaining('100'),
+          });
+      }
+      expectJsonParity(first);
+      expectJsonParity(second);
+    },
+  );
 
   it('replays buffered rows and rejects a different caller, tool, filter, or expired cursor', async () => {
     fetchDip.mockResolvedValueOnce(

@@ -8,6 +8,7 @@ export const dipVocabularies = {
     filter: 'proceedingType',
     examples: [
       { value: 'Gesetzgebung', englishGloss: 'Legislation' },
+      { value: 'EU-Vorlage', englishGloss: 'EU proposal' },
       { value: 'Antrag', englishGloss: 'Motion' },
       { value: 'Kleine Anfrage', englishGloss: 'Minor interpellation' },
       { value: 'Schriftliche Frage', englishGloss: 'Written question' },

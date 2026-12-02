@@ -12,7 +12,7 @@ import {
   disposeDipClient,
   parseDip,
 } from './dip-client.js';
-import { dipError } from './dip-contract.js';
+import { dipError, limitNotice, maxPageRows } from './dip-contract.js';
 import { dipQuery, normalizeDipId } from './dip-query.js';
 
 const deadlineMs = 24_000;
@@ -46,6 +46,7 @@ interface ListResult<T> {
   candidateCount?: number;
   candidateCountScope?: 'DIP endpoint results';
   items: T[];
+  limitNotice?: string;
   matchedSoFar: number;
   nextCursor?: string;
   proceedingFound?: boolean;
@@ -182,10 +183,10 @@ class DipService {
         for (const raw of page.documents) {
           const item = parseDip(schema, raw, route);
           if (!match(item)) continue;
-          if (performance.now() >= deadline) throw dipError('document_lookup_incomplete');
           if (candidate && candidate.id !== item.id) return [candidate, item];
           candidate = item;
         }
+        // Two distinct matches settle ambiguity at any time; the deadline bounds proving uniqueness.
         if (performance.now() >= deadline) throw dipError('document_lookup_incomplete');
         if (page.cursor === cursor) return candidate ? [candidate] : [];
         cursor = page.cursor;
@@ -203,7 +204,9 @@ class DipService {
     options: ListOptions<T>,
     ctx: Pick<Context, 'signal' | 'tenantId' | 'auth'>,
   ): Promise<ListResult<T>> {
-    const { tool, route, schema, filters, limit = 20, match } = options;
+    const { tool, route, schema, filters, match } = options;
+    const limit = Math.min(options.limit ?? 20, maxPageRows);
+    const notice = limitNotice(options.limit, 'rows');
     const cursor = options.cursor?.trim() || undefined;
     const query = dipQuery(route, filters);
     const proceedingId = options.join && normalizeDipId(options.join.proceedingId);
@@ -231,7 +234,14 @@ class DipService {
     if (joining && cursor === undefined) {
       const proceeding = await this.client.get('vorgang', proceedingId, signal, ctx.signal);
       if (!proceeding)
-        return { items, returnedCount: 0, matchedSoFar: 0, totalCount: 0, proceedingFound: false };
+        return {
+          ...notice,
+          items,
+          returnedCount: 0,
+          matchedSoFar: 0,
+          totalCount: 0,
+          proceedingFound: false,
+        };
     }
 
     function consume(scan: Scan, ids?: Set<string>, emitted?: Set<string>) {
@@ -324,6 +334,7 @@ class DipService {
     const candidates = joining ? undefined : progress.scan.count;
     const totalCount = match || joining ? (complete ? progress.matched : undefined) : candidates;
     return {
+      ...notice,
       items,
       returnedCount: items.length,
       matchedSoFar: progress.matched,

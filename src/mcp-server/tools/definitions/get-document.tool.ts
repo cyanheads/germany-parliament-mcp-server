@@ -12,7 +12,14 @@ import {
 } from '@/dip-records/document.js';
 import { positionProjection } from '@/dip-records/position.js';
 import { proceedingSummaryProjection, proceedingSummarySchema } from '@/dip-records/proceeding.js';
-import { DIP_ATTRIBUTION, DIP_ERRORS, listMetadataShape } from '@/services/dip/dip-contract.js';
+import {
+  DIP_ATTRIBUTION,
+  DIP_ERRORS,
+  limitNotice,
+  listMetadataShape,
+  maxPageRows,
+  maxTextChars,
+} from '@/services/dip/dip-contract.js';
 import { normalizeDipId } from '@/services/dip/dip-query.js';
 import { getDipService } from '@/services/dip/dip-service.js';
 import { readPrintedPages } from '@/services/pdf/read-printed-pages.js';
@@ -26,6 +33,7 @@ import {
   chamber,
   creditShape,
   listErrors,
+  optionalDipIdReference,
   optionalText,
   pageInput,
   readAnnotations,
@@ -39,7 +47,7 @@ const unavailableGuidance = {
   dip_text_unavailable:
     'Open the official PDF or find the document by designation on the DIP portal.',
   missing_printed_page_range:
-    'The DIP step has no definite printed range. Open its official PDF link, or supply known printed page numbers for a protocol.',
+    'The DIP step has no definite printed range. Open its official PDF link, or omit positionId and supply known printed page numbers.',
   missing_pdf_url:
     'DIP supplies no official PDF link for these pages. Find the document by designation on the DIP portal.',
   unsupported_pdf_url:
@@ -49,7 +57,7 @@ const unavailableGuidance = {
   pdf_timed_out: 'Retry the request, or open the official PDF link.',
   pdf_busy: 'Retry after the current PDF reads finish, or open the official PDF link.',
   printed_pages_unmapped:
-    'Open the official PDF link. The requested printed pages could not be matched reliably to PDF pages.',
+    'Open the official PDF link. The requested printed pages could not be matched reliably to PDF pages, for example when printed numbers are repeated.',
   pdf_text_unavailable:
     'Open the official PDF link. One or more requested pages have no extractable text.',
 } as const;
@@ -58,15 +66,17 @@ function citedPageRange(citation: z.infer<typeof citationSchema>) {
   const printed = citation.page?.match(
     /^\s*(?:S\.\s*)?(\d+)\s*[A-D]?(?:\s*[-–—]\s*(\d+)\s*[A-D]?)?\s*$/i,
   );
-  const startPage =
-    citation.startPage ?? (printed?.[1] === undefined ? undefined : Number(printed[1]));
-  const endPage =
-    citation.endPage ?? (printed?.[1] === undefined ? undefined : Number(printed[2] ?? printed[1]));
+  const parsed = printed && {
+    startPage: Number(printed[1]),
+    endPage: Number(printed[2] ?? printed[1]),
+  };
+  const startPage = citation.startPage ?? parsed?.startPage;
+  const endPage = citation.endPage ?? parsed?.endPage;
+  // A bound DIP supplies without its partner must agree with the page reference that completes it.
   if (
+    parsed &&
     (citation.startPage === undefined || citation.endPage === undefined) &&
-    printed &&
-    ((citation.startPage !== undefined && Number(printed[1]) !== startPage) ||
-      (citation.endPage !== undefined && Number(printed[2] ?? printed[1]) !== endPage))
+    (startPage !== parsed.startPage || endPage !== parsed.endPage)
   )
     return;
   const result = printedPageRangeSchema.safeParse({ startPage, endPage });
@@ -77,15 +87,15 @@ function citedPageRange(citation: z.infer<typeof citationSchema>) {
 export const getDocument = tool(name, {
   title: 'Get a German Parliamentary Document',
   description:
-    'Read a printed paper or plenary protocol by DIP ID or by published number and chamber. Read a step’s cited printed pages with positionId from bundestag_get_proceeding, supply known printed page numbers for a protocol, page whole-document DIP text by Unicode offset, or list every linked proceeding.',
+    'Read a printed paper or plenary protocol by DIP ID or by published number and chamber. Read printed pages with positionId from bundestag_get_proceeding or supply startPage and optional endPage. Use activityPage from bundestag_search_activities as startPage to read the page where an activity starts. Page whole-document DIP text by Unicode offset or list every linked proceeding.',
   annotations: readAnnotations,
   input: z.strictObject({
     kind: documentKindSchema,
-    documentId: optionalText(
+    documentId: optionalDipIdReference.describe(
       'Positive decimal DIP ID from bundestag_search_documents or a step citation. Omit documentNumber and term when using an ID.',
     ),
     documentNumber: optionalText(
-      'Published number with source prefixes and suffixes. Supply chamber for a bare number, or use a qualified designation such as BR-PlPr. 1099.',
+      'Published number with source prefixes and suffixes. Supply chamber for an unqualified number, or use a designation such as BT-Drucksache 20/6875 or BR-PlPr. 1050.',
     ),
     chamber,
     term,
@@ -95,14 +105,14 @@ export const getDocument = tool(name, {
       .describe(
         'Use text to read document text by Unicode offset, or proceedings to page every linked proceeding.',
       ),
-    positionId: optionalText(
+    positionId: optionalDipIdReference.describe(
       'Text mode only. Read the printed range cited by this DIP step. Omit startPage and endPage.',
     ),
     startPage: printedPageInput.describe(
-      'Protocol text mode only. First printed page, inclusive. Omit positionId.',
+      'Text mode only. First printed page, inclusive. Use a known printed page or an activityPage from bundestag_search_activities. Omit positionId.',
     ),
     endPage: printedPageInput.describe(
-      'Protocol text mode only. Last printed page, inclusive. Defaults to startPage.',
+      'Text mode only. Last printed page, inclusive. Defaults to startPage.',
     ),
     offsetChars: z
       .number()
@@ -114,9 +124,10 @@ export const getDocument = tool(name, {
       .number()
       .int()
       .min(1)
-      .max(40000)
       .optional()
-      .describe('Text mode only. Maximum Unicode code points, default 8000 and maximum 40000.'),
+      .describe(
+        `Text mode only. Maximum Unicode code points, default 8000. Requests above ${maxTextChars} are capped with a notice.`,
+      ),
     textRevision: optionalText(
       'Text mode only. Revision returned by a previous text chunk for the same selection.',
     ),
@@ -126,7 +137,9 @@ export const getDocument = tool(name, {
     limit: pageInput.limit
       .removeDefault()
       .optional()
-      .describe('Proceedings mode only. Maximum matching rows, default 20 and maximum 100.'),
+      .describe(
+        `Proceedings mode only. Maximum matching rows, default 20. Requests above ${maxPageRows} are capped with a notice.`,
+      ),
   }),
   output: z.object({
     ...creditShape,
@@ -220,6 +233,7 @@ export const getDocument = tool(name, {
   }),
   errors: [
     DIP_ERRORS.invalid_reference,
+    DIP_ERRORS.invalid_selector,
     DIP_ERRORS.ambiguous_document,
     DIP_ERRORS.document_lookup_incomplete,
     DIP_ERRORS.position_document_mismatch,
@@ -248,21 +262,34 @@ export const getDocument = tool(name, {
       );
     if (mode === 'proceedings' && hasTextOptions)
       throw ctx.fail(
-        'invalid_reference',
+        'invalid_selector',
         'Printed-page selectors, offsets, character limit and text revision require text mode.',
+        {
+          recovery: {
+            hint: 'Use mode: "text" and omit cursor and limit, or remove the text options to list proceedings.',
+          },
+        },
       );
     if (mode === 'text' && (limit !== undefined || cursor !== undefined))
-      throw ctx.fail('invalid_reference', 'Cursor and row limit require proceedings mode.');
+      throw ctx.fail('invalid_selector', 'Cursor and row limit require proceedings mode.', {
+        recovery: {
+          hint: 'Use mode: "proceedings" without text options, or remove cursor and limit to read text.',
+        },
+      });
     if (
       hasPrintedRange &&
-      (kind !== 'protocol' ||
-        input.positionId !== undefined ||
+      (input.positionId !== undefined ||
         startPage === undefined ||
         (endPage !== undefined && endPage < startPage))
     )
       throw ctx.fail(
-        'invalid_reference',
-        'Direct printed pages require protocol kind, startPage, and an optional endPage at or after startPage. Omit positionId.',
+        'invalid_selector',
+        'Direct printed pages require startPage, an optional endPage at or after startPage, and no positionId.',
+        {
+          recovery: {
+            hint: 'Supply startPage and optionally endPage at or after startPage. Omit positionId, or keep positionId and remove both page numbers.',
+          },
+        },
       );
     const directPageRange =
       startPage === undefined ? undefined : { startPage, endPage: endPage ?? startPage };
@@ -344,6 +371,9 @@ export const getDocument = tool(name, {
       return {
         ...credit,
         found: false,
+        ...(mode === 'proceedings'
+          ? limitNotice(limit, 'rows')
+          : limitNotice(limitChars, 'code points')),
         guidance:
           'Call bundestag_search_documents to find the DIP document ID and verify its kind and chamber.',
       };
@@ -387,6 +417,7 @@ export const getDocument = tool(name, {
     const printedPageRange = positionCitation ? citedPageRange(positionCitation) : directPageRange;
     const cited = {
       ...result,
+      ...limitNotice(limitChars, 'code points'),
       textSource,
       ...(positionCitation && { positionCitation }),
       ...(printedPageRange && { printedPageRange }),
@@ -434,7 +465,11 @@ export const getDocument = tool(name, {
       if (textRecord?.text === undefined) return unavailable('dip_text_unavailable');
       source = { text: textRecord.text };
     }
-    const window = await documentTextWindow(source, offsetChars ?? 0, limitChars ?? 8000);
+    const window = await documentTextWindow(
+      source,
+      offsetChars ?? 0,
+      Math.min(limitChars ?? 8000, maxTextChars),
+    );
     ctx.signal.throwIfAborted();
     if (textRevision !== undefined && window.textRevision !== textRevision)
       throw ctx.fail('text_changed', undefined, { textRevision: window.textRevision });

@@ -16,6 +16,7 @@ import {
 } from '../lookup-fields.js';
 
 export const searchProceedings = tool('bundestag_search_proceedings', {
+  title: 'Search German Parliamentary Proceedings',
   description:
     'Find German parliamentary proceedings by title, legislative status, subject, initiator, identifiers, or date. Pass a result ID to bundestag_get_proceeding to follow its steps.',
   annotations: readAnnotations,
@@ -33,6 +34,9 @@ export const searchProceedings = tool('bundestag_search_proceedings', {
         'GESTA reference, preserving leading zeroes.',
       ),
       councilDocumentNumber: optionalText('EU Council document reference as printed in DIP.'),
+      commissionDocumentNumber: optionalText(
+        'European Commission document reference, such as COM(2024) 576 final, or an exact DIP reference such as (96) 93 endg.',
+      ),
       promulgationCitation: optionalText('Promulgation reference in the Bundesgesetzblatt.'),
       ...pageInput,
     })

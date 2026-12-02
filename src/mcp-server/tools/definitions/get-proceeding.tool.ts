@@ -6,10 +6,22 @@
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { positionProjection, positionSchema } from '@/dip-records/position.js';
 import { proceedingProjection, proceedingSchema } from '@/dip-records/proceeding.js';
-import { DIP_ATTRIBUTION, DIP_ERRORS, listMetadataShape } from '@/services/dip/dip-contract.js';
+import {
+  DIP_ATTRIBUTION,
+  DIP_ERRORS,
+  limitNotice,
+  listMetadataShape,
+} from '@/services/dip/dip-contract.js';
 import { normalizeDipId } from '@/services/dip/dip-query.js';
 import { getDipService } from '@/services/dip/dip-service.js';
-import { chamber, creditShape, listErrors, pageInput, readAnnotations } from '../lookup-fields.js';
+import {
+  chamber,
+  creditShape,
+  dipIdReference,
+  listErrors,
+  pageInput,
+  readAnnotations,
+} from '../lookup-fields.js';
 
 const name = 'bundestag_get_proceeding';
 
@@ -20,9 +32,9 @@ export const getProceeding = tool(name, {
     'Read a DIP proceeding and page its chronological steps, optionally by chamber. Pass a step’s position ID, document kind and document ID to bundestag_get_document to read the cited printed pages.',
   annotations: readAnnotations,
   input: z.strictObject({
-    proceedingId: z
-      .string()
-      .describe('Positive decimal proceeding ID from bundestag_search_proceedings.'),
+    proceedingId: dipIdReference.describe(
+      'Positive decimal proceeding ID from bundestag_search_proceedings.',
+    ),
     chamber,
     ...pageInput,
   }),
@@ -62,6 +74,7 @@ export const getProceeding = tool(name, {
       return {
         ...credit,
         found: false,
+        ...limitNotice(limit, 'rows'),
         guidance: 'Call bundestag_search_proceedings to find the current DIP proceeding ID.',
       };
     }

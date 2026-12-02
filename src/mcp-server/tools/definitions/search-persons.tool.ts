@@ -14,6 +14,7 @@ import {
 } from '../lookup-fields.js';
 
 export const searchPersons = tool('bundestag_search_persons', {
+  title: 'Search German Parliamentary Persons',
   description:
     'Find people indexed by DIP, including members of the Bundestag, Bundesrat and federal government. Supply a name or electoral term. Use the returned ID with bundestag_search_activities.',
   annotations: readAnnotations,
@@ -21,7 +22,9 @@ export const searchPersons = tool('bundestag_search_persons', {
     .strictObject({
       term,
       name: personName,
-      role: optionalText('Exact German role, such as MdB, within the requested term.'),
+      role: optionalText(
+        'Exact German function or qualifier, such as MdB. A term limits nested roles to that term and filters main-record matches by person coverage. DIP does not date the main-record function by term.',
+      ),
       ...pageInput,
     })
     .refine((input) => !!input.name || !!input.term, {
@@ -33,6 +36,7 @@ export const searchPersons = tool('bundestag_search_persons', {
   }),
   errors: [...listErrors],
   async handler({ limit, cursor, ...filters }, ctx) {
+    const { role, term } = filters;
     const page = await getDipService().list<z.infer<typeof personSchema>>(
       {
         tool: 'bundestag_search_persons',
@@ -41,13 +45,15 @@ export const searchPersons = tool('bundestag_search_persons', {
         filters: filters,
         limit,
         cursor,
-        ...(filters.role && {
+        ...(role && {
           match: (row) =>
+            row.functions?.includes(role) === true ||
+            row.functionQualifiers?.includes(role) === true ||
             row.roles?.some(
-              (role) =>
-                role.function === filters.role &&
-                (!filters.term || role.terms?.includes(filters.term)),
-            ) ?? false,
+              (entry) =>
+                (entry.function === role || entry.functionQualifier === role) &&
+                (term === undefined || entry.terms?.includes(term)),
+            ) === true,
         }),
       },
       ctx,

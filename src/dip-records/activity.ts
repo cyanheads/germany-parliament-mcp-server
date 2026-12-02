@@ -18,6 +18,30 @@ import {
   rawLinkedProceedingSchema,
 } from './record-fields.js';
 
+const activityCitationSchema = citationSchema.extend({
+  activityPage: z
+    .number()
+    .int()
+    .positive()
+    .optional()
+    .describe(
+      'The activity’s own start page in a plenary protocol. Pass it as startPage to bundestag_get_document.',
+    ),
+  activityQuadrant: z.string().optional().describe('Quadrant of the activity’s own start page.'),
+  startPage: citationSchema.shape.startPage.describe(
+    'First printed page of the enclosing proceeding step.',
+  ),
+  endPage: citationSchema.shape.endPage.describe(
+    'Last printed page of the enclosing proceeding step.',
+  ),
+  startQuadrant: citationSchema.shape.startQuadrant.describe(
+    'Quadrant at the start of the enclosing proceeding step.',
+  ),
+  endQuadrant: citationSchema.shape.endQuadrant.describe(
+    'Quadrant at the end of the enclosing proceeding step.',
+  ),
+});
+
 export const activitySchema = identitySchema
   .extend({
     activityType: z.string().describe('German DIP activity type.'),
@@ -25,7 +49,7 @@ export const activitySchema = identitySchema
     term: z.number().int().describe('Bundestag electoral term.'),
     date: z.string().describe('Activity date.'),
     updatedAt: z.string().describe('DIP record update timestamp.'),
-    documentCitation: citationSchema
+    documentCitation: activityCitationSchema
       .optional()
       .describe('Official document reference and printed pages supplied for the activity.'),
     linkedProceedingPreview: z
@@ -47,7 +71,7 @@ export const activitySchema = identitySchema
   })
   .describe('Parliamentary activity with its type and available citation.');
 
-export const rawActivitySchema = rawIdentitySchema.extend({
+const rawActivitySchema = rawIdentitySchema.extend({
   aktivitaetsart: z.string(),
   person_id: z.string().nullish(),
   wahlperiode: z.number().int(),
@@ -61,10 +85,20 @@ export const rawActivitySchema = rawIdentitySchema.extend({
   vorgangsbezug_anzahl: z.number().int().nonnegative().nullish(),
 });
 
+/** Preserve the enclosing range and derive a separate locator only for unambiguous protocol pages. */
+function projectActivityCitation(
+  raw: z.infer<typeof rawCitationSchema>,
+): z.infer<typeof activityCitationSchema> {
+  const citation = projectCitation(raw);
+  const locator = citation.kind === 'protocol' && citation.page?.match(/^([0-9]+)\s*([A-D])?$/u);
+  if (!locator) return citation;
+  const activityPage = Number(locator[1]);
+  if (!Number.isSafeInteger(activityPage) || activityPage < 1) return citation;
+  return { ...citation, activityPage, activityQuadrant: locator[2] };
+}
+
 /** Projects an activity with its published reference and linked-proceeding preview. */
-export function projectActivity(
-  raw: z.infer<typeof rawActivitySchema>,
-): z.infer<typeof activitySchema> {
+function projectActivity(raw: z.infer<typeof rawActivitySchema>): z.infer<typeof activitySchema> {
   return {
     id: raw.id,
     title: raw.titel,
@@ -74,7 +108,7 @@ export function projectActivity(
     date: raw.datum,
     updatedAt: raw.aktualisiert,
     documentCitation: raw.fundstelle
-      ? projectCitation({
+      ? projectActivityCitation({
           ...raw.fundstelle,
           dokumentart: raw.fundstelle.dokumentart ?? raw.dokumentart,
         })

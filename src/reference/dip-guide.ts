@@ -21,7 +21,7 @@ export const dipGuide = {
     },
     {
       name: 'Bundesrat printed paper',
-      example: 'BR-Drs. zu905/26',
+      example: 'BR-Drs. zu702/26',
       guidance:
         'Use kind paper and chamber BR. Keep the year suffix and any prefix or supplement in the source number.',
     },
@@ -33,7 +33,7 @@ export const dipGuide = {
     },
     {
       name: 'Bundesrat plenary protocol',
-      example: 'BR-PlPr. 1099',
+      example: 'BR-PlPr. 1050',
       guidance:
         'Use kind protocol and chamber BR. Bundesrat protocol numbers typically contain only the sitting number.',
     },
