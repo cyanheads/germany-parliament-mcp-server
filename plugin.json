@@ -1,0 +1,23 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "germany-parliament-mcp-server",
+  "version": "0.1.0",
+  "description": "Track German parliamentary proceedings, read printed papers and plenary protocols, and find parliamentary activities and persons via MCP. STDIO or Streamable HTTP.",
+  "author": {
+    "name": "Casey Hand",
+    "email": "casey@caseyjhand.com",
+    "url": "https://caseyjhand.com"
+  },
+  "homepage": "https://github.com/cyanheads/germany-parliament-mcp-server#readme",
+  "repository": "https://github.com/cyanheads/germany-parliament-mcp-server",
+  "license": "Apache-2.0",
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "bundestag",
+    "parliament",
+    "germany",
+    "dip"
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "germany-parliament-mcp-server": {
+    "command": "npx",
+    "args": ["-y", "@cyanheads/germany-parliament-mcp-server"],
+    "env": {
+      "MCP_TRANSPORT_TYPE": "stdio"
+    },
+    "env_vars": ["BUNDESTAG_API_KEY"]
+  }
+}

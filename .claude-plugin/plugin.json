@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "germany-parliament-mcp-server",
+  "version": "0.1.0",
+  "description": "Track German parliamentary proceedings, read printed papers and plenary protocols, and find parliamentary activities and persons via MCP. STDIO or Streamable HTTP.",
+  "author": {
+    "name": "Casey Hand",
+    "email": "casey@caseyjhand.com",
+    "url": "https://caseyjhand.com"
+  },
+  "homepage": "https://github.com/cyanheads/germany-parliament-mcp-server#readme",
+  "repository": "https://github.com/cyanheads/germany-parliament-mcp-server",
+  "license": "Apache-2.0",
+  "keywords": ["mcp", "mcp-server", "model-context-protocol", "bundestag", "parliament", "germany", "dip"],
+  "userConfig": {
+    "bundestag_api_key": {
+      "type": "string",
+      "title": "Bundestag API key",
+      "description": "API key for the Bundestag DIP API.",
+      "sensitive": true,
+      "required": true
+    }
+  },
+  "mcpServers": {
+    "germany-parliament-mcp-server": {
+      "command": "npx",
+      "args": ["-y", "@cyanheads/germany-parliament-mcp-server"],
+      "env": {
+        "MCP_TRANSPORT_TYPE": "stdio",
+        "BUNDESTAG_API_KEY": "${user_config.bundestag_api_key}"
+      }
+    }
+  }
+}

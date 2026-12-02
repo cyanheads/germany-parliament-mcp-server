@@ -1,0 +1,25 @@
+{
+  "name": "germany-parliament-mcp-server",
+  "version": "0.1.0",
+  "description": "Track German parliamentary proceedings, read printed papers and plenary protocols, and find parliamentary activities and persons via MCP. STDIO or Streamable HTTP.",
+  "author": {
+    "name": "Casey Hand",
+    "email": "casey@caseyjhand.com",
+    "url": "https://caseyjhand.com"
+  },
+  "homepage": "https://github.com/cyanheads/germany-parliament-mcp-server#readme",
+  "repository": "https://github.com/cyanheads/germany-parliament-mcp-server",
+  "license": "Apache-2.0",
+  "keywords": ["mcp", "mcp-server", "model-context-protocol", "bundestag", "parliament", "germany", "dip"],
+  "mcpServers": "./.codex-plugin/mcp.json",
+  "interface": {
+    "displayName": "germany-parliament-mcp-server",
+    "shortDescription": "Track German parliamentary proceedings, papers, protocols, activities, and people.",
+    "longDescription": "Track German parliamentary proceedings, read printed papers and plenary protocols, and find parliamentary activities and persons via MCP. STDIO or Streamable HTTP.",
+    "developerName": "cyanheads",
+    "category": "research",
+    "capabilities": ["Read"],
+    "websiteURL": "https://github.com/cyanheads/germany-parliament-mcp-server",
+    "defaultPrompt": []
+  }
+}
