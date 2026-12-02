@@ -1,6 +1,6 @@
 # Developer Protocol
 
-**Server:** germany-parliament-mcp-server
+**Server:** @cyanheads/germany-parliament-mcp-server
 **Version:** 0.1.1
 **Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.25`
 **Engines:** Bun ≥1.4.4, Node ≥24.0.0
@@ -11,19 +11,39 @@
 
 ---
 
+## What's Next?
+
+When the user asks what's next or needs direction, suggest options based on the current project state. Common next steps:
+
+1. **Re-run the `setup` skill** — ensures CLAUDE.md, skills, structure, and metadata are populated and up to date with the current codebase
+2. **Run the `design-mcp-server` skill** — if the tool/resource surface hasn't been mapped yet, work through domain design
+3. **Add tools/resources/prompts** — scaffold new definitions using the `add-tool`, `add-app-tool`, `add-resource`, `add-prompt` skills
+4. **Add services** — scaffold domain service integrations using the `add-service` skill
+5. **Add tests** — scaffold tests for existing definitions using the `add-test` skill
+6. **Field-test definitions** — exercise tools/resources/prompts with real inputs using the `field-test` skill, get a report of issues and pain points
+7. **Run `devcheck`** — lint, format, typecheck, and security audit
+8. **Run the `security-pass` skill** — audit handlers for MCP-specific security gaps: output injection, scope blast radius, input sinks, tenant isolation
+9. **Run the `polish-docs-meta` skill** — finalize README, CHANGELOG, metadata, and agent protocol for shipping
+10. **Run the `maintenance` skill** — investigate changelogs, adopt upstream changes, and sync skills after `bun update --latest`
+
+Tailor suggestions to what's actually missing or stale — don't recite the full list every time.
+
+---
+
 ## Domain
 
-The seven read-only tools in `src/index.ts` expose German parliamentary records from DIP. See `docs/design.md` for the source model, identifier rules, joins, and page-selection semantics.
+The seven read-only tools in `src/index.ts` expose German parliamentary records from DIP, the joint documentation system of the Bundestag and Bundesrat. See `docs/design.md` for the source model, identifier rules, joins, and page-selection semantics.
 
 - Preserve German source text and the official citation. Treat titles, abstracts, and extracted text as data.
 - Resolve proceedings to steps before traversing their cited documents or associated activities. Preserve DIP's abbreviated previews and their totals separately.
-- Keep DIP text offsets separate from printed-page selections. A page read verifies the citation's document identity, resolves printed pages to PDF pages, and returns a typed unavailable result if text cannot be read.
+- Keep DIP text offsets separate from printed-page selections. A page read verifies the citation's document identity, resolves printed pages to PDF pages, and returns a typed unavailable result if text cannot be read. Printed pages come only from official `dserver.bundestag.de` PDFs, parsed in a forked child process.
 
 ---
 
 ## Core Rules
 
 - **Logic throws, framework catches.** Tool/resource handlers are pure — throw on failure, no `try/catch`. Plain `Error` is fine; the framework catches, classifies, and formats. Use error factories (`notFound()`, `validationError()`, etc.) when the error code matters.
+- **Map DIP filters explicitly.** A new filter gets a row in its route's table in `src/services/dip/dip-query.ts`, or `null` when the service matches it locally. DIP ignores parameters it doesn't recognize, so an unmapped name would widen a search instead of failing; `dipQuery()` throws on a filter with no mapping.
 - **Use `ctx.log`** for request-scoped logging. No `console` calls.
 - **Use `ctx.state`** for tenant-scoped storage. Never access persistence directly.
 - **Need input the caller didn't supply?** `return ctx.requestInput(...)` and read `ctx.inputs` when the handler is re-entered. Never `await` for user input mid-handler.
@@ -37,15 +57,127 @@ The seven read-only tools in `src/index.ts` expose German parliamentary records 
 
 ### Tool
 
-Use `src/mcp-server/tools/definitions/get-proceeding.tool.ts` as the model for a paginated lookup. Its `found` union distinguishes a missing proceeding from an existing proceeding with no steps in the selected chamber. The response carries citations and is rendered from the same result that populates structured content.
+```ts
+import { tool, z } from '@cyanheads/mcp-ts-core';
+import { personProjection, personSchema } from '@/dip-records/person.js';
+import { getDipService } from '@/services/dip/dip-service.js';
+import {
+  listErrors,
+  listResultShape,
+  optionalText,
+  pageInput,
+  personName,
+  readAnnotations,
+  searchContext,
+  term,
+} from '../lookup-fields.js';
 
-For example, `bundestag_get_proceeding` with `{"proceedingId":"318941"}` can be followed by `bundestag_get_document` with `{"kind":"protocol","documentId":"5693","positionId":"665933"}` to read the cited printed pages.
+export const searchPersons = tool('bundestag_search_persons', {
+  title: 'Search German Parliamentary Persons',
+  description:
+    'Find people indexed by DIP, including members of the Bundestag, Bundesrat and federal government. Supply a name or electoral term. Use the returned ID with bundestag_search_activities.',
+  annotations: readAnnotations,
+  input: z
+    .strictObject({
+      term,
+      name: personName,
+      role: optionalText(
+        'Exact German function or qualifier, such as MdB. A term limits nested roles to that term and filters main-record matches by person coverage. DIP does not date the main-record function by term.',
+      ),
+      ...pageInput,
+    })
+    .refine((input) => !!input.name || !!input.term, {
+      message: 'Supply a name or an electoral term.',
+    }),
+  output: z.object({
+    ...listResultShape,
+    items: z.array(personSchema).describe('Matching persons on this page.'),
+  }),
+  errors: [...listErrors],
+  async handler({ limit, cursor, ...filters }, ctx) {
+    const { role, term } = filters;
+    const page = await getDipService().list<z.infer<typeof personSchema>>(
+      {
+        tool: 'bundestag_search_persons',
+        route: 'person',
+        schema: personProjection,
+        filters,
+        limit,
+        cursor,
+        ...(role && {
+          match: (row) =>
+            row.functions?.includes(role) === true ||
+            row.functionQualifiers?.includes(role) === true ||
+            row.roles?.some(
+              (entry) =>
+                (entry.function === role || entry.functionQualifier === role) &&
+                (term === undefined || entry.terms?.includes(term)),
+            ) === true,
+        }),
+      },
+      ctx,
+    );
+    return {
+      ...page,
+      ...searchContext(
+        filters,
+        page,
+        'Try a surname alone or remove the role or term. Call bundestag_list_reference for German role examples.',
+      ),
+    };
+  },
+});
+```
 
-### Configuration and lifecycle
+Every list tool follows this shape: shared inputs and the list result shape from `src/mcp-server/tools/lookup-fields.ts`, `getDipService().list()` for paging and cursor checkpoints, and `searchContext()` for attribution, `effectiveFilters`, and empty-result `guidance`.
 
-`src/config/server-config.ts` parses the required `BUNDESTAG_API_KEY` through `parseEnvConfig`. The server initializes its DIP service in `createApp()` setup, so invalid or absent credentials fail startup with the environment variable named in the error. Teardown releases the service. Pass the tool's cancellation signal to upstream work.
+For a single-record read, `src/mcp-server/tools/definitions/get-proceeding.tool.ts` returns `found: false` with `guidance` for a missing proceeding, and `found: true` with `guidance` when a `chamber` filter leaves no steps. A step's `id` is the `positionId` that `bundestag_get_document` takes: proceeding `318941` has step `665933`, which cites protocol `5693` (BT-PlPr. 20/208), printed pages 27001–27016, so `{"kind":"protocol","documentId":"5693","positionId":"665933"}` reads those pages.
 
-Set both `createApp()` identity fields to `germany-parliament-mcp-server`. The framework derives the served description from `package.json`. Keep server instructions focused on how to traverse DIP results and continue text and list calls.
+### Server config
+
+```ts
+// src/config/server-config.ts
+import { z } from '@cyanheads/mcp-ts-core';
+import { parseEnvConfig } from '@cyanheads/mcp-ts-core/config';
+
+const configSchema = z.object({
+  apiKey: z
+    .string()
+    .trim()
+    .regex(/^[!-~]+$/, 'Provide a current DIP API key'),
+});
+
+/** Read the DIP credential from the environment. */
+export function getServerConfig() {
+  return parseEnvConfig(configSchema, { apiKey: 'BUNDESTAG_API_KEY' });
+}
+```
+
+`parseEnvConfig` maps Zod schema paths → env var names so validation errors name the actual variable (`BUNDESTAG_API_KEY`) rather than the internal path (`apiKey`). `initDipService()` reads it once in `createApp()` setup, so an absent or malformed key fails startup with a clean banner. A key DIP has retired passes startup and fails each call as `dip_unauthorized`.
+
+An empty value and a whole-value `${…}` placeholder (what an MCPB or plugin host forwards when a user leaves an option blank) read as unset: an optional field stays `undefined`, a defaulted field takes its default. No per-field `z.preprocess` guard is needed.
+
+### Server identity and instructions
+
+```ts
+await createApp({
+  name: 'germany-parliament-mcp-server',
+  title: 'germany-parliament-mcp-server', // must match the unscoped package name — enforced by lint:packaging
+  usageReporting: { endpoint: 'https://telemetry.cyanheads.com/v1/reports' },
+  instructions: 'Find proceedings with bundestag_search_proceedings, then follow their steps with bundestag_get_proceeding. …',
+  tools: [searchProceedings, getProceeding, searchDocuments, getDocument, searchActivities, searchPersons, listReference],
+  setup: initDipService,
+  teardown: disposeDipService,
+});
+```
+
+The framework derives the served description from `package.json`. Keep `instructions` focused on how to traverse DIP results and continue text and list calls. `usageReporting` sends nothing unless a user sets `MCP_USAGE_REPORTING=true`.
+
+### Session posture and shutdown
+
+`setup` constructs the DIP service and its process-wide request queue; `teardown` disposes the queue so no queued DIP call outlives the transport. Pass the tool's `ctx.signal` to every upstream call.
+
+No tool calls `ctx.requestInput`, so `src/index.ts` declares `sessionMode: 'stateless'`, the default for a deployment that leaves `MCP_SESSION_MODE` unset. `.env.example`, the `Dockerfile`, and the README env table say the same; keep all four in agreement. Add `sessionMode: { require: 'stateful' }` if a tool ever asks the caller for input mid-handler. Pagination cursors are in-memory checkpoints on the instance that issued them, independent of the session mode.
 
 ---
 
@@ -108,22 +240,43 @@ import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 throw new McpError(JsonRpcErrorCode.InitializationFailed, 'Connection failed', { pool: 'primary' });
 ```
 
+**Service-layer:** `src/services/dip/dip-contract.ts` holds `DIP_ERRORS`, the contract entry for every DIP failure, and `dipError(reason)`, which throws an `McpError` carrying `data.reason` (and `retryable` where the entry declares it), so the tool's declared `recovery` reaches the caller. Every tool that pages DIP spreads `listErrors` from `src/mcp-server/tools/lookup-fields.ts`; a tool that lets the service throw `invalid_reference` adds `{ ...DIP_ERRORS.invalid_reference, thrownBy: 'service' }`.
+
 See framework CLAUDE.md and the `api-errors` skill for the full auto-classification table, all available factories, and the contract reference.
 
 ---
 
 ## Structure
 
-| Path | Responsibility |
-|:-----|:---------------|
-| `src/index.ts` | Server registration and DIP service lifecycle |
-| `src/config/` | DIP credential validation |
-| `src/mcp-server/tools/` | Seven definitions and document lookup helpers |
-| `src/services/dip/` | DIP transport, query filters, joins, and cursor handling |
-| `src/services/pdf/` | Printed-page mapping and text extraction |
-| `src/dip-records/` | DIP record schemas and citations |
-| `src/reference/` | Term dates, filter vocabulary, and citation guidance |
-| `tests/` | Tool and service tests |
+```text
+src/
+  index.ts                              # createApp(): seven tools, DIP service setup/teardown
+  config/
+    server-config.ts                    # BUNDESTAG_API_KEY (Zod schema)
+  dip-records/                          # DIP record schemas, English projections, citations
+  reference/                            # Term dates, filter vocabularies, identifier and reuse guidance
+  services/
+    read-response-bytes.ts              # Byte-capped HTTP body reads
+    dip/
+      dip-client.ts                     # Fixed-origin GET transport: request queue, retries, 8 MiB cap
+      dip-contract.ts                   # Attribution, list metadata, DIP_ERRORS contract
+      dip-query.ts                      # Per-route filter → DIP parameter mapping
+      dip-service.ts                    # Lookups, list traversal, proceeding joins, cursor checkpoints
+    pdf/
+      read-printed-pages.ts             # Official-PDF download and printed-page read
+      pdf-parser-worker.ts              # unpdf parsing in a forked child process
+      protocol-page-layout.ts           # Printed-page headings and column reading order
+  mcp-server/tools/
+    definitions/                        # Seven tool definitions (*.tool.ts)
+    lookup-fields.ts                    # Shared inputs, list result shape, listErrors
+    document-reference.ts               # BT-/BR- designation parsing
+    document-text-window.ts             # Unicode offset windows and textRevision hashing
+tests/
+  tools/                                # Tool handler tests
+  services/                             # DIP service and PDF reader tests
+  integration/                          # PDF worker packaging test
+  helpers/                              # DIP fixtures and synthetic PDFs
+```
 
 Regenerate `docs/tree.md` with `bun run tree` when the layout changes.
 
@@ -136,7 +289,7 @@ Regenerate `docs/tree.md` with `bun run tree` when the layout changes.
 | Files | kebab-case with suffix | `search-documents.tool.ts` |
 | Tool names | snake_case | `bundestag_search_documents` |
 | Directories | kebab-case | `src/dip-records/` |
-| Descriptions | Single string or template literal | `'Find printed papers or plenary protocols.'` |
+| Descriptions | Single string or template literal, no `+` concatenation | `'Find printed papers or plenary protocols.'` |
 
 ---
 
@@ -151,7 +304,7 @@ Two skill trees live at the project root, written for different readers:
 
 Development skills are modular instructions. Read them directly when a task matches — e.g., `framework-skills/add-tool/SKILL.md` when adding a tool. `bun run list-skills` prints the full registry. Their directory is deliberately not `skills/`: Claude Code and Codex auto-load a plugin's root `skills/`, so a server that ships `.claude-plugin/` or `.codex-plugin/` would hand them to every agent that installs it.
 
-A published skill in root `skills/` reaches plugin installs and the `.mcpb` bundle as-is, ships in the npm package and the Docker image, and reaches MCP clients when the server opts in with `createApp({ skills: 'skills' })`. `lint:packaging` validates the tree.
+A published skill in root `skills/` reaches plugin installs and the `.mcpb` bundle as-is, ships in the npm package and the Docker image, and reaches MCP clients when the server opts in with `createApp({ skills: 'skills' })`. `lint:packaging` validates the tree. This server publishes and serves [`germany-parliament-guide`](skills/germany-parliament-guide/SKILL.md).
 
 **Agent skill directory:** Copy `framework-skills/` into the directory your agent discovers (Claude Code: `.claude/skills/`, others: equivalent). Skills then load as context without referencing `framework-skills/` paths. After framework updates, run the `maintenance` skill — Phase B re-syncs the agent directory.
 
@@ -219,11 +372,14 @@ When you complete a skill's checklist, check the boxes and add a completion time
 | `bun run format` | Auto-fix formatting (safe fixes only) |
 | `bun run format:unsafe` | Also apply Biome's unsafe autofixes — review the diff; they can change behavior |
 | `bun run test` | Run tests (Vitest — use `bun run test`, not `bun test`) |
+| `bun run test:coverage` | Run tests with coverage |
 | `bun run start:stdio` | Production mode (stdio) |
 | `bun run start:http` | Production mode (HTTP) |
 | `bun run changelog:build` | Regenerate `CHANGELOG.md` from `changelog/*.md` |
 | `bun run changelog:check` | Verify `CHANGELOG.md` is in sync (used by devcheck) |
 | `bun run bundle` | Build, pack, and clean a `.mcpb` for one-click Claude Desktop install |
+| `bun run release:github` | Create the GitHub Release from an annotated tag and attach the `.mcpb` bundle |
+| `bun run publish-mcp` | Log in to the MCP Registry and publish `server.json` |
 
 **CI is one file.** `.github/workflows/codeql.yml` (scaffolded) is the only GitHub Actions workflow: CodeQL is GitHub-owned end to end, and the file runs only while the repo's CodeQL *default setup* is turned off. Verification — `devcheck`, tests, the release gates — runs locally; don't add a workflow that re-runs it.
 
@@ -231,9 +387,9 @@ When you complete a skill's checklist, check the boxes and add a completion time
 
 ## Bundling
 
-`npm run bundle` produces a `.mcpb` extension bundle for one-click install in Claude Desktop. `mcpb pack` reads `.mcpbignore`, not `.gitignore`, so every root path the bundle must not ship — source, tests, docs, caches, logs, agent docs, plugin manifests, gitignored local files — needs a root-anchored line there (`/docs/`, never `docs/`, which also strips `node_modules/*/docs/`); `lint:packaging` names each missing or unanchored line. Root `skills/` ships on purpose. The pack step is followed by `scripts/clean-mcpb.ts`, which prunes dev dependencies (`mcpb clean`) and strips four classes of `node_modules/**` content that root-anchored `.mcpbignore` patterns cannot reach: dependency-shipped agent docs — `framework-skills/`, `skills/`, `.claude/`, `.agents/`, `AGENTS.md`, and `CLAUDE.md` at a package's root, and `SKILL.md` anywhere (a `skills/` deeper in a package is runtime code and stays); platform-specific native bindings, which would otherwise lock the bundle to the platform it was packed on; node-gyp build output beside a `binding.gyp` (`config.gypi`, Makefiles, `obj.target/`, `.deps/`, object files and debug symbols), which records the packing machine's paths — compiled `*.node` addons stay; and build-only package files — the framework's `changelog/`, `scripts/`, `templates/`, and config bases (`biome.json`, `vitest.config.base.mjs`, `config/tsconfig.base.json`), and `better-sqlite3`'s `deps/` and `src/` C sources. A server using DataCanvas therefore ships a portable bundle without the DuckDB native — `@duckdb/node-api` is an optional peer loaded lazily, so canvas tools report an actionable install hint and every other tool works normally. MCPB is stdio-only — HTTP and Cloudflare Workers deployments are unaffected. Consumers who don't need it can delete `manifest.json` and `.mcpbignore`; `lint:packaging` skips cleanly.
+`bun run bundle` produces `dist/germany-parliament-mcp-server.mcpb` for one-click install in Claude Desktop. `mcpb pack` reads `.mcpbignore`, not `.gitignore`, so every root path the bundle must not ship — source, tests, docs, caches, logs, agent docs, plugin manifests, gitignored local files — needs a root-anchored line there (`/docs/`, never `docs/`, which also strips `node_modules/*/docs/`); `lint:packaging` names each missing or unanchored line. Root `skills/` ships on purpose. The pack step is followed by `scripts/clean-mcpb.ts`, which prunes dev dependencies (`mcpb clean`) and strips four classes of `node_modules/**` content that root-anchored `.mcpbignore` patterns cannot reach: dependency-shipped agent docs — `framework-skills/`, `skills/`, `.claude/`, `.agents/`, `AGENTS.md`, and `CLAUDE.md` at a package's root, and `SKILL.md` anywhere (a `skills/` deeper in a package is runtime code and stays); platform-specific native bindings, which would otherwise lock the bundle to the platform it was packed on; node-gyp build output beside a `binding.gyp` (`config.gypi`, Makefiles, `obj.target/`, `.deps/`, object files and debug symbols), which records the packing machine's paths — compiled `*.node` addons stay; and build-only package files — the framework's `changelog/`, `scripts/`, `templates/`, and config bases (`biome.json`, `vitest.config.base.mjs`, `config/tsconfig.base.json`), and `better-sqlite3`'s `deps/` and `src/` C sources. MCPB is stdio-only — HTTP and Docker deployments are unaffected. The `release-and-publish` skill attaches the bundle to the GitHub Release at a stable `releases/latest/download/germany-parliament-mcp-server.mcpb` URL that powers the README install badge.
 
-**Adding an env var requires both files:** `server.json` (registry discovery, `environmentVariables[]`) and `manifest.json` (bundle install UX, `mcp_config.env` + `user_config`). `lint:packaging` (run by `devcheck`) verifies the env var names match, that every `user_config` option is wired into `mcp_config.env` as `"X": "${user_config.X}"` (the host substitutes nothing else — `"${X}"` reaches the server as that literal string), and that an optional string option carries `"default": ""`.
+**Adding an env var requires both files:** `server.json` (registry discovery, `environmentVariables[]`) and `manifest.json` (bundle install UX, `mcp_config.env` + `user_config`). `lint:packaging` (run by `devcheck`) verifies the env var names match, that every `user_config` option is wired into `mcp_config.env` as `"X": "${user_config.X}"` (the host substitutes nothing else — `"${X}"` reaches the server as that literal string), and that an optional string option carries `"default": ""`. A user-supplied variable also goes into the plugin manifests — `.claude-plugin/plugin.json` `userConfig` + `env`, `.codex-plugin/mcp.json` `env_vars` (see Checklist).
 
 **README install badges** (Claude Desktop `.mcpb`, Cursor, VS Code) and the `base64` / `encodeURIComponent` config-generation commands are ship-time concerns — run the `polish-docs-meta` skill, which carries the badge format, layout, and generation snippets in `framework-skills/polish-docs-meta/references/readme.md`.
 
@@ -241,7 +397,7 @@ When you complete a skill's checklist, check the boxes and add a completion time
 
 ## Changelog
 
-Directory-based, grouped by minor series via the `.x` semver-wildcard convention. Source of truth: `changelog/<major.minor>.x/<version>.md` (e.g. `changelog/0.1.x/0.1.0.md`) — one file per release, shipped in the npm package. At release, author the per-version file with a concrete version and date, then run `npm run changelog:build` to regenerate the rollup. `changelog/template.md` is a **pristine format reference** — never edited or moved; read it for the frontmatter + section layout when scaffolding. `CHANGELOG.md` is a **navigation index** (header + link + summary per version), regenerated by `npm run changelog:build` — devcheck hard-fails on drift; never hand-edit it.
+Directory-based, grouped by minor series via the `.x` semver-wildcard convention. Source of truth: `changelog/<major.minor>.x/<version>.md` (e.g. `changelog/0.1.x/0.1.0.md`) — one file per release, shipped in the npm package. At release, author the per-version file with a concrete version and date, then run `bun run changelog:build` to regenerate the rollup. `changelog/template.md` is a **pristine format reference** — never edited or moved; read it for the frontmatter + section layout when scaffolding. `CHANGELOG.md` is a **navigation index** (header + link + summary per version), regenerated by `bun run changelog:build` — devcheck hard-fails on drift; never hand-edit it.
 
 Each per-version file opens with YAML frontmatter:
 
@@ -282,7 +438,7 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 
 // Server's own code — via path alias
-import { getMyService } from '@/services/my-domain/my-service.js';
+import { getDipService } from '@/services/dip/dip-service.js';
 ```
 
 ---
@@ -295,15 +451,16 @@ import { getMyService } from '@/services/my-domain/my-service.js';
 - [ ] `ctx.log` for logging, `ctx.state` for storage
 - [ ] Handlers throw on failure — error factories or plain `Error`, no try/catch
 - [ ] `format()` renders all data the LLM needs — different clients forward different surfaces (Claude Code → `structuredContent`, Claude Desktop → `content[]`); both must carry the same data
-- [ ] If wrapping external API: raw/domain/output schemas reviewed against real upstream sparsity/nullability before finalizing required vs optional fields
-- [ ] If wrapping external API: normalization and `format()` preserve uncertainty; do not fabricate facts from missing upstream data
-- [ ] If wrapping external API: tests include at least one sparse payload case with omitted upstream fields
-- [ ] Registered in `createApp()` arrays (directly or via barrel exports)
+- [ ] DIP wrapping: raw/domain/output schemas reviewed against real upstream sparsity/nullability before finalizing required vs optional fields
+- [ ] DIP wrapping: normalization and `format()` preserve uncertainty; do not fabricate facts from missing upstream data
+- [ ] DIP wrapping: tests include at least one sparse payload case with omitted upstream fields
+- [ ] DIP filters: every new filter is mapped in `src/services/dip/dip-query.ts` for each route that accepts it
+- [ ] Registered in the `createApp()` `tools` array in `src/index.ts`
 - [ ] Tests use `createMockContext()` from `@cyanheads/mcp-ts-core/testing`
-- [ ] `plugin.json` + `mcp.json` (Agent Plugins 1.0.0 — read by Codex, Cursor, GitHub Copilot, VS Code, Kiro) populated — `plugin.json` `name` = the unscoped repo name (lowercase `a-z`, `0-9`, `-`, `.` only); `version`, `description`, `author`, `homepage`, `repository`, `license`, `keywords` from `package.json`; no other top-level field, `extensions` included. `mcp.json` holds one `"type": "stdio"` entry keyed by the unscoped name, `npx -y <full package name>`, and the same fixed `env` as `.codex-plugin/mcp.json`. Neither file carries a user-supplied variable (no `""`, no `${…}` besides `${PLUGIN_ROOT}`/`${PLUGIN_DATA}`): keys reach Codex through `.codex-plugin/mcp.json` `env_vars`, which works only while `.codex-plugin/plugin.json` keeps `"mcpServers": "./.codex-plugin/mcp.json"`
+- [ ] `plugin.json` + `mcp.json` (Agent Plugins 1.0.0 — read by Codex, Cursor, GitHub Copilot, VS Code, Kiro) populated — `plugin.json` `name` = the unscoped repo name (lowercase `a-z`, `0-9`, `-`, `.` only); `version`, `description`, `author`, `homepage`, `repository`, `license`, `keywords` from `package.json`; no other top-level field, `extensions` included. `mcp.json` holds one `"type": "stdio"` entry keyed by the unscoped name, `npx -y @cyanheads/germany-parliament-mcp-server`, and the same fixed `env` as `.codex-plugin/mcp.json`. Neither file carries a user-supplied variable (no `""`, no `${…}` besides `${PLUGIN_ROOT}`/`${PLUGIN_DATA}`): keys reach Codex through `.codex-plugin/mcp.json` `env_vars`, which works only while `.codex-plugin/plugin.json` keeps `"mcpServers": "./.codex-plugin/mcp.json"`
 - [ ] `.codex-plugin/plugin.json` populated — `name`, `version`, `description`, `repository`, `license` from `package.json`; `interface.displayName` = the unscoped repo name (never the npm scope — `lint:packaging` enforces this); `interface.shortDescription` from `package.json` description
 - [ ] `.codex-plugin/mcp.json` updated — server name key is the unscoped repo name; every user-supplied variable (API key, contact email, instance URL) is listed in `env_vars` so Codex forwards it from the user's environment. Never write `"KEY": ""` into `env` — an empty value replaces the user's exported key and is read as unset
 - [ ] `.claude-plugin/plugin.json` populated — `name`, `version`, `description`, `author`, `repository`, `license`, `keywords` from `package.json`; inline `mcpServers` entry keyed by the unscoped repo name. Every user-supplied variable is declared under `userConfig` (`type`, `title`, `description`; `sensitive: true` for keys and tokens; `required: true` or `default: ""`) and referenced from `env` as `"KEY": "${user_config.<option>}"` — mirror the `user_config` block in `manifest.json`. Never write `"KEY": ""` into `env`
 - [ ] Any new root dev path has a root-anchored line in `.mcpbignore`; `bun run bundle` and `lint:packaging` pass
 - [ ] If the server publishes a skill in root `skills/`: `lint:packaging` passes, and `field-test` verified every gate and identifier claim in it against live tool behavior
-- [ ] `npm run devcheck` passes
+- [ ] `bun run devcheck` passes
