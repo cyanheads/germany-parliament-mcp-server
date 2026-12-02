@@ -1,0 +1,66 @@
+/** @fileoverview Find German parliamentary proceedings by title, legislative status, subject, initiator, identifiers, or date. */
+import { tool, z } from '@cyanheads/mcp-ts-core';
+import { proceedingSummaryProjection, proceedingSummarySchema } from '@/dip-records/proceeding.js';
+import { getDipService } from '@/services/dip/dip-service.js';
+import {
+  checkDateRange,
+  dateInput,
+  listErrors,
+  listResultShape,
+  optionalField,
+  optionalText,
+  pageInput,
+  readAnnotations,
+  searchContext,
+  term,
+} from '../lookup-fields.js';
+
+export const searchProceedings = tool('bundestag_search_proceedings', {
+  description:
+    'Find German parliamentary proceedings by title, legislative status, subject, initiator, identifiers, or date. Pass a result ID to bundestag_get_proceeding to follow its steps.',
+  annotations: readAnnotations,
+  input: z
+    .strictObject({
+      ...dateInput,
+      term,
+      proceedingType: optionalText('German proceeding type, such as Gesetzgebung.'),
+      subjectArea: optionalText('DIP subject area, such as Recht.'),
+      initiator: optionalText('German name of the initiating body.'),
+      consultationStatus: optionalText('German consultation status, such as Verkündet.'),
+      title: optionalText('Word or phrase in the German proceeding title.'),
+      descriptor: optionalText('German indexing descriptor, such as Klimaschutz.'),
+      gestaNumber: optionalField(z.string().min(1).toUpperCase()).describe(
+        'GESTA reference, preserving leading zeroes.',
+      ),
+      councilDocumentNumber: optionalText('EU Council document reference as printed in DIP.'),
+      promulgationCitation: optionalText('Promulgation reference in the Bundesgesetzblatt.'),
+      ...pageInput,
+    })
+    .superRefine(checkDateRange),
+  output: z.object({
+    ...listResultShape,
+    items: z.array(proceedingSummarySchema).describe('Matching proceedings on this page.'),
+  }),
+  errors: [...listErrors],
+  async handler({ limit, cursor, ...filters }, ctx) {
+    const page = await getDipService().list(
+      {
+        tool: 'bundestag_search_proceedings',
+        route: 'vorgang',
+        schema: proceedingSummaryProjection,
+        filters: filters,
+        limit,
+        cursor,
+      },
+      ctx,
+    );
+    return {
+      ...page,
+      ...searchContext(
+        filters,
+        page,
+        'Relax the title, date or controlled-value filter. Call bundestag_list_reference for examples of German filter values.',
+      ),
+    };
+  },
+});

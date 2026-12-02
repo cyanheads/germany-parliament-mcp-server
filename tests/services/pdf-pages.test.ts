@@ -1,0 +1,240 @@
+/** Checks printed-page mapping and extraction against synthetic official-style PDFs. */
+
+import { expect, it } from 'vitest';
+import { readPrintedPages } from '@/services/pdf/read-printed-pages.js';
+import { useDip } from '../helpers/dip.js';
+import { pdfResponse, syntheticPdf } from '../helpers/synthetic-pdf.js';
+
+const fetchPdf = useDip();
+const btUrl = 'https://dserver.bundestag.de/btp/20/20208.pdf';
+const brUrl = 'https://dserver.bundestag.de/brp/1050.pdf';
+
+function read(url: string, first: number, last = first) {
+  return readPrintedPages(url, first, last, new AbortController().signal);
+}
+
+it('uses Bundestag destinations to skip front matter and return two printed pages in order', async () => {
+  fetchPdf.mockResolvedValueOnce(
+    pdfResponse(
+      syntheticPdf([['Cover'], ['Abschnitt 🗳A'], ['Abschnitt B']], {
+        destinations: { 'P.27001': 1, 'P.27002': 2 },
+      }),
+    ),
+  );
+  await expect(read(`${btUrl}#page=77`, 27001, 27002)).resolves.toEqual({
+    status: 'available',
+    pages: [
+      { printedPage: 27001, physicalPage: 2, text: 'Abschnitt 🗳A' },
+      { printedPage: 27002, physicalPage: 3, text: 'Abschnitt B' },
+    ],
+  });
+  const request = fetchPdf.mock.calls[0];
+  expect(String(request?.[0])).toBe(btUrl);
+  expect(['manual', 'error']).toContain(request?.[1]?.redirect);
+  expect(new Headers(request?.[1]?.headers).has('Authorization')).toBe(false);
+});
+
+it('uses numeric printed labels even when they differ from physical indexes', async () => {
+  fetchPdf.mockResolvedValueOnce(
+    pdfResponse(
+      syntheticPdf([['Cover'], ['Page forty'], ['Page forty-one']], {
+        labels: { index: 1, firstPrinted: 40 },
+      }),
+    ),
+  );
+  await expect(read(btUrl, 41)).resolves.toEqual({
+    status: 'available',
+    pages: [{ printedPage: 41, physicalPage: 3, text: 'Page forty-one' }],
+  });
+});
+
+it('accepts explicit numeric labels equal to physical indexes', async () => {
+  fetchPdf.mockResolvedValueOnce(
+    pdfResponse(syntheticPdf([['One'], ['Two']], { labels: { index: 0, firstPrinted: 1 } })),
+  );
+  await expect(read(btUrl, 2)).resolves.toEqual({
+    status: 'available',
+    pages: [{ printedPage: 2, physicalPage: 2, text: 'Two' }],
+  });
+});
+
+it('recognizes the Bundesrat running header on odd and even pages', async () => {
+  const header = { text: 'Bundesrat – 1050. Sitzung – 20. Dezember 2024', x: 176, y: 746 };
+  fetchPdf.mockResolvedValueOnce(
+    pdfResponse(
+      syntheticPdf([
+        ['Cover'],
+        [header, { text: '469', x: 557, y: 746 }, 'Rede eins'],
+        [header, { text: '470*', x: 34, y: 746 }, 'Rede zwei'],
+      ]),
+    ),
+  );
+  await expect(read(brUrl, 469, 470)).resolves.toMatchObject({
+    status: 'available',
+    pages: [
+      { printedPage: 469, physicalPage: 2, text: expect.stringContaining('Rede eins') },
+      { printedPage: 470, physicalPage: 3, text: expect.stringContaining('Rede zwei') },
+    ],
+  });
+});
+
+it('ignores a number printed on a different line from the Bundesrat header', async () => {
+  fetchPdf.mockResolvedValueOnce(
+    pdfResponse(
+      syntheticPdf([
+        [
+          { text: 'Bundesrat – 1050. Sitzung – 20. Dezember 2024', x: 176, y: 746 },
+          { text: '471', x: 557, y: 721 },
+          'Rede',
+        ],
+      ]),
+    ),
+  );
+  await expect(read(brUrl, 471)).resolves.toEqual({
+    status: 'unavailable',
+    reason: 'printed_pages_unmapped',
+  });
+});
+
+it.each([
+  [
+    'https://dserver.bundestag.de/btd/20/151/2015151.pdf',
+    [
+      { text: 'Deutscher Bundestag – 20. Wahlperiode', x: 72, y: 746 },
+      { text: '– 2 –', x: 293, y: 746 },
+      { text: 'Drucksache 20/15151', x: 420, y: 746 },
+    ],
+  ],
+  [
+    'https://dserver.bundestag.de/brd/2025/0129-25(neu).pdf',
+    [
+      { text: '- 2 -', x: 293, y: 746 },
+      { text: 'Drucksache 129/25 (neu)', x: 420, y: 746 },
+    ],
+  ],
+])('recognizes the document-specific paper header for %s', async (url, heading) => {
+  fetchPdf.mockResolvedValueOnce(
+    pdfResponse(
+      syntheticPdf([['Front matter'], ['More front matter'], [...heading, 'Begruendung']]),
+    ),
+  );
+  await expect(read(url, 2)).resolves.toMatchObject({
+    status: 'available',
+    pages: [{ printedPage: 2, physicalPage: 3, text: expect.stringContaining('Begruendung') }],
+  });
+});
+
+it('rejects a paper header naming a different paper', async () => {
+  fetchPdf.mockResolvedValueOnce(
+    pdfResponse(
+      syntheticPdf([
+        [
+          { text: 'Drucksache 126/25', x: 72, y: 746 },
+          { text: '- 2 -', x: 293, y: 746 },
+          'Begruendung',
+        ],
+      ]),
+    ),
+  );
+  await expect(read('https://dserver.bundestag.de/brd/2025/0129-25(neu).pdf', 2)).resolves.toEqual({
+    status: 'unavailable',
+    reason: 'printed_pages_unmapped',
+  });
+});
+
+it('reads a complete left column before the right column', async () => {
+  fetchPdf.mockResolvedValueOnce(
+    pdfResponse(
+      syntheticPdf(
+        [
+          [
+            { text: 'Left one', x: 75, y: 690 },
+            { text: 'Right one', x: 330, y: 690 },
+            { text: 'Left two', x: 75, y: 670 },
+            { text: 'Right two', x: 330, y: 670 },
+          ],
+        ],
+        { destinations: { 'P.27001': 0 } },
+      ),
+    ),
+  );
+  await expect(read(btUrl, 27001)).resolves.toEqual({
+    status: 'available',
+    pages: [
+      { printedPage: 27001, physicalPage: 1, text: 'Left one\nLeft two\n\nRight one\nRight two' },
+    ],
+  });
+});
+
+it('fails a partially mapped range without substituting physical page numbers', async () => {
+  fetchPdf.mockResolvedValueOnce(
+    pdfResponse(
+      syntheticPdf([['Cover'], ['Known'], ['Unidentified']], { destinations: { 'P.27001': 1 } }),
+    ),
+  );
+  await expect(read(btUrl, 27001, 27002)).resolves.toEqual({
+    status: 'unavailable',
+    reason: 'printed_pages_unmapped',
+  });
+});
+
+it.each([
+  'http://dserver.bundestag.de/btp/20/20208.pdf',
+  'https://dserver.bundestag.de.example.org/btp/20/20208.pdf',
+  'https://dserver.bundestag.de:9443/btp/20/20208.pdf',
+  'https://user:password@dserver.bundestag.de/btp/20/20208.pdf',
+])('rejects unsupported URL %s before HTTP', async (url) => {
+  await expect(read(url, 1)).resolves.toEqual({
+    status: 'unavailable',
+    reason: 'unsupported_pdf_url',
+  });
+  expect(fetchPdf).not.toHaveBeenCalled();
+});
+
+it('does not follow a redirect returned by an allowed PDF server', async () => {
+  fetchPdf.mockResolvedValueOnce(
+    new Response(null, {
+      status: 302,
+      headers: { Location: 'http://127.0.0.1/redirected.pdf' },
+    }),
+  );
+  await expect(read(btUrl, 1)).resolves.toMatchObject({ status: 'unavailable' });
+  expect(fetchPdf).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  [new Response('Not a PDF', { status: 200 }), 'pdf_unavailable'],
+  [new Response(null, { status: 404 }), 'pdf_unavailable'],
+  [
+    pdfResponse(syntheticPdf([[]], { labels: { index: 0, firstPrinted: 27 } })),
+    'pdf_text_unavailable',
+  ],
+] as const)('reports unusable PDF text (%s)', async (response, reason) => {
+  fetchPdf.mockResolvedValueOnce(response);
+  await expect(read(btUrl, 27)).resolves.toEqual({ status: 'unavailable', reason });
+});
+
+it('propagates cancellation while HTTP is pending', async () => {
+  const controller = new AbortController();
+  let requestStarted = () => {};
+  const started = new Promise<void>((resolve) => {
+    requestStarted = resolve;
+  });
+  fetchPdf.mockImplementationOnce(async (_url, request) => {
+    const signal = request?.signal;
+    if (!signal) throw new Error('PDF download requires a cancellation signal');
+    return new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      requestStarted();
+    });
+  });
+  const pending = readPrintedPages(btUrl, 1, 1, controller.signal);
+  await Promise.race([
+    started,
+    pending.then(() => {
+      throw new Error('PDF lookup settled before the HTTP request started');
+    }),
+  ]);
+  controller.abort();
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+});

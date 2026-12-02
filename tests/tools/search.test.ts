@@ -1,0 +1,839 @@
+/** tests/tools/search.test.ts — public DIP search contracts across MCP result surfaces. */
+
+import { JsonRpcErrorCode as Code } from '@cyanheads/mcp-ts-core/errors';
+import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
+import { describe, expect, it, vi } from 'vitest';
+import { searchActivities } from '@/mcp-server/tools/definitions/search-activities.tool.js';
+import { searchDocuments } from '@/mcp-server/tools/definitions/search-documents.tool.js';
+import { searchPersons } from '@/mcp-server/tools/definitions/search-persons.tool.js';
+import { searchProceedings } from '@/mcp-server/tools/definitions/search-proceedings.tool.js';
+import {
+  continuation,
+  date,
+  expectJsonParity,
+  page,
+  text,
+  updatedAt,
+  useDip,
+} from '../helpers/dip.js';
+
+const fetchDip = useDip();
+
+function proceeding(id: string) {
+  return {
+    id,
+    titel: 'Schutz von Küsten & Gewässern',
+    wahlperiode: 21,
+    vorgangstyp: 'Gesetzgebung',
+    aktualisiert: updatedAt,
+    datum: date,
+    initiative: ['Bundesregierung', 'Bundesrat'],
+    beratungsstand: 'Verkündet',
+    sachgebiet: ['Recht', 'Umwelt'],
+    verkuendung: [
+      { fundstelle: 'BGBl. 2025 I Nr. 12', pdf_url: 'https://www.recht.bund.de/pdf#page=2' },
+    ],
+  };
+}
+
+describe('proceeding search', () => {
+  it('maps the full filter set and preserves nested promulgation metadata', async () => {
+    fetchDip
+      .mockResolvedValueOnce(page([proceeding('41')], 'one', 1))
+      .mockResolvedValueOnce(page([], 'one', 1));
+    const result = await runToolContract(searchProceedings, {
+      term: 21,
+      proceedingType: 'Gesetzgebung',
+      subjectArea: 'Recht',
+      initiator: 'Bundesrat',
+      consultationStatus: 'Verkündet',
+      dateFrom: date,
+      dateTo: date,
+      updatedFrom: '2025-04-02T05:06:07+01:00',
+      updatedTo: updatedAt,
+      title: ' Küsten & Gewässern ',
+      descriptor: 'Umwelt',
+      gestaNumber: 'b007',
+      councilDocumentNumber: '9999/25',
+      promulgationCitation: 'BGBl. 2025 I Nr. 12',
+    });
+    expect(result.structuredContent).toMatchObject({
+      returnedCount: 1,
+      matchedSoFar: 1,
+      totalCount: 1,
+      effectiveFilters: { gestaNumber: 'B007', title: 'Küsten & Gewässern' },
+      items: [
+        {
+          id: '41',
+          title: 'Schutz von Küsten & Gewässern',
+          initiatives: ['Bundesregierung', 'Bundesrat'],
+          promulgations: [
+            { citation: 'BGBl. 2025 I Nr. 12', pdfUrl: 'https://www.recht.bund.de/pdf#page=2' },
+          ],
+        },
+      ],
+    });
+    expectJsonParity(result);
+    const [initial, terminal] = fetchDip.mock.calls.map(([url]) => url);
+    expect(initial?.pathname).toBe('/api/v1/vorgang');
+    const expected = {
+      'f.wahlperiode': '21',
+      'f.vorgangstyp': 'Gesetzgebung',
+      'f.sachgebiet': 'Recht',
+      'f.initiative': 'Bundesrat',
+      'f.beratungsstand': 'Verkündet',
+      'f.datum.start': date,
+      'f.datum.end': date,
+      'f.aktualisiert.start': '2025-04-02T05:06:07+01:00',
+      'f.aktualisiert.end': updatedAt,
+      'f.titel': 'Küsten & Gewässern',
+      'f.deskriptor': 'Umwelt',
+      'f.gesta': 'B007',
+      'f.ratsdok': '9999/25',
+      'f.verkuendung_fundstelle': 'BGBl. 2025 I Nr. 12',
+    };
+    expect(Object.fromEntries(initial?.searchParams ?? [])).toEqual(expected);
+    expect(Object.fromEntries(terminal?.searchParams ?? [])).toEqual({
+      ...expected,
+      cursor: 'one',
+    });
+    expect(result.structuredContent).not.toHaveProperty('nextCursor');
+  });
+
+  it('returns recovery guidance on a confirmed empty search', async () => {
+    fetchDip
+      .mockResolvedValueOnce(page([], 'empty', 0))
+      .mockResolvedValueOnce(page([], 'empty', 0));
+    const result = await runToolContract(searchProceedings, { dateFrom: '', title: 'Wasser' });
+    expect(result.structuredContent).toMatchObject({
+      items: [],
+      totalCount: 0,
+      returnedCount: 0,
+      effectiveFilters: { title: 'Wasser' },
+    });
+    expect(
+      searchProceedings.output.parse(result.structuredContent).effectiveFilters,
+    ).not.toHaveProperty('dateFrom');
+    expect(text(result)).toContain('bundestag_list_reference');
+    expectJsonParity(result);
+  });
+
+  it.each([
+    { dateFrom: '2025-02-29' },
+    { dateFrom: '2025-04-02', dateTo: '2025-04-01' },
+    { updatedFrom: '2025-04-01T08:00:00' },
+    { updatedFrom: '2025-04-01T08:00:00Z', updatedTo: '2025-04-01T08:00:00+02:00' },
+    { chamber: 'BT' },
+    { limit: 101 },
+  ])('rejects malformed filters %j before network I/O', async (input) => {
+    const result = await runToolContract(searchProceedings, input);
+    expect(result).toMatchObject({
+      isError: true,
+      structuredContent: { error: { code: Code.InvalidParams } },
+    });
+    expect(text(result)).toContain('bundestag_search_proceedings');
+    expect(fetchDip).not.toHaveBeenCalled();
+  });
+});
+
+describe('person search', () => {
+  it('matches role and term on the same role, keeping roles aligned after another source page', async () => {
+    const person = {
+      titel: 'Dr. Anna Schmidt',
+      nachname: 'Schmidt',
+      vorname: 'Anna',
+      wahlperiode: [20, 21],
+    };
+    fetchDip
+      .mockResolvedValueOnce(
+        page(
+          [
+            {
+              id: '31',
+              ...person,
+              person_roles: [
+                { funktion: 'MdB', wahlperiode_nummer: [20] },
+                { funktion: 'Bundesministerin', wahlperiode_nummer: [21] },
+                { funktion: 'MdB' },
+              ],
+            },
+          ],
+          'next',
+          2,
+        ),
+      )
+      .mockResolvedValueOnce(
+        page(
+          [
+            {
+              id: '32',
+              ...person,
+              person_roles: [
+                {
+                  funktion: 'MdB',
+                  wahlperiode_nummer: [20, 21],
+                  fraktion: 'Fraktion A',
+                  bundesland: 'Bremen',
+                },
+                {
+                  funktion: 'Bundesministerin',
+                  wahlperiode_nummer: [21],
+                  ressort_titel: 'Auswärtiges Amt',
+                },
+              ],
+            },
+          ],
+          'last',
+          2,
+        ),
+      )
+      .mockResolvedValueOnce(page([], 'last', 2));
+    const result = await runToolContract(searchPersons, {
+      name: '  Schmidt,  Anna  ',
+      term: 21,
+      role: 'MdB',
+    });
+    expect(result.structuredContent).toMatchObject({
+      returnedCount: 1,
+      matchedSoFar: 1,
+      totalCount: 1,
+      candidateCount: 2,
+      candidateCountScope: 'DIP endpoint results',
+      effectiveFilters: { name: 'Schmidt Anna', term: 21, role: 'MdB' },
+      items: [
+        {
+          id: '32',
+          surname: 'Schmidt',
+          givenName: 'Anna',
+          roles: [
+            { function: 'MdB', terms: [20, 21], faction: 'Fraktion A', federalState: 'Bremen' },
+            { function: 'Bundesministerin', terms: [21], ministry: 'Auswärtiges Amt' },
+          ],
+        },
+      ],
+    });
+    expectJsonParity(result);
+    expect(fetchDip.mock.calls.map(([url]) => Object.fromEntries(url.searchParams))).toEqual([
+      { 'f.person': 'Schmidt Anna', 'f.wahlperiode': '21' },
+      { 'f.person': 'Schmidt Anna', 'f.wahlperiode': '21', cursor: 'next' },
+      { 'f.person': 'Schmidt Anna', 'f.wahlperiode': '21', cursor: 'last' },
+    ]);
+  });
+
+  it('tracks work-limited empty pages separately from terminal zero matches', async () => {
+    for (let i = 1; i <= 8; i++) {
+      fetchDip.mockResolvedValueOnce(
+        page([{ id: String(i), titel: 'Schmidt', nachname: 'Schmidt' }], String(i), 8),
+      );
+    }
+    fetchDip.mockResolvedValueOnce(page([], '8', 8));
+    const input = { term: 21, role: 'MdB' };
+    const partial = await runToolContract(searchPersons, input);
+    expect(partial.structuredContent).toMatchObject({
+      returnedCount: 0,
+      matchedSoFar: 0,
+      candidateCount: 8,
+      nextCursor: expect.any(String),
+    });
+    expect(partial.structuredContent).not.toHaveProperty('totalCount');
+    expect(text(partial)).toContain('nextCursor');
+    expectJsonParity(partial);
+    const terminal = await runToolContract(searchPersons, {
+      ...input,
+      cursor: continuation(partial),
+    });
+    expect(terminal.structuredContent).toMatchObject({
+      items: [],
+      returnedCount: 0,
+      matchedSoFar: 0,
+      totalCount: 0,
+      candidateCount: 8,
+    });
+    expect(terminal.structuredContent).not.toHaveProperty('nextCursor');
+    expect(text(terminal)).toContain('bundestag_list_reference');
+    expectJsonParity(terminal);
+  });
+
+  it('requires name or term', async () => {
+    const result = await runToolContract(searchPersons, { name: '  ', role: 'MdB' });
+    expect(result).toMatchObject({
+      isError: true,
+      structuredContent: { error: { code: Code.InvalidParams } },
+    });
+    expect(fetchDip).not.toHaveBeenCalled();
+  });
+});
+
+describe('document search', () => {
+  it('normalizes a qualified Bundesrat protocol number into separate DIP filters', async () => {
+    fetchDip.mockResolvedValueOnce(page([], 'end', 0)).mockResolvedValueOnce(page([], 'end', 0));
+    const result = await runToolContract(searchDocuments, {
+      kind: 'protocol',
+      documentNumber: 'BR-PlPr. 1099',
+    });
+    const url = fetchDip.mock.calls[0]?.[0];
+    expect(url?.pathname).toBe('/api/v1/plenarprotokoll');
+    expect(Object.fromEntries(url?.searchParams ?? [])).toEqual({
+      'f.dokumentnummer': '1099',
+      'f.zuordnung': 'BR',
+    });
+    expect(result.structuredContent).toMatchObject({
+      effectiveFilters: { kind: 'protocol', chamber: 'BR', documentNumber: '1099' },
+    });
+    expectJsonParity(result);
+  });
+
+  it('rejects a qualified protocol number that contradicts the explicit chamber', async () => {
+    const result = await runToolContract(searchDocuments, {
+      kind: 'protocol',
+      chamber: 'Bundestag',
+      documentNumber: 'BR-PlPr. 1099',
+    });
+    expect(result).toMatchObject({
+      isError: true,
+      structuredContent: {
+        error: { code: Code.InvalidParams, data: { reason: 'invalid_reference' } },
+      },
+    });
+    expect(text(result)).toContain('bundestag_list_reference');
+    expect(fetchDip).not.toHaveBeenCalled();
+  });
+
+  it('uses the protocol collection and retains a sparse Bundesrat citation', async () => {
+    fetchDip
+      .mockResolvedValueOnce(
+        page(
+          [
+            {
+              id: '90',
+              titel: '1099. Sitzung',
+              dokumentart: 'Plenarprotokoll',
+              dokumentnummer: '1099',
+              herausgeber: 'BR',
+              datum: date,
+              aktualisiert: updatedAt,
+            },
+          ],
+          'protocol',
+          1,
+        ),
+      )
+      .mockResolvedValueOnce(page([], 'protocol', 1));
+    const result = await runToolContract(searchDocuments, {
+      kind: 'protocol',
+      documentNumber: '1099',
+      chamber: 'br',
+      dateFrom: date,
+      documentType: '',
+    });
+    expect(result.structuredContent).toMatchObject({
+      returnedCount: 1,
+      totalCount: 1,
+      effectiveFilters: { kind: 'protocol', documentNumber: '1099', chamber: 'BR' },
+      items: [{ id: '90', kind: 'protocol', citation: { designation: 'BR-PlPr. 1099' } }],
+    });
+    expect(
+      searchDocuments.output.parse(result.structuredContent).items[0]?.citation.pdfUrl,
+    ).toBeUndefined();
+    const url = fetchDip.mock.calls[0]?.[0];
+    expect(url?.pathname).toBe('/api/v1/plenarprotokoll');
+    expect(Object.fromEntries(url?.searchParams ?? [])).toEqual({
+      'f.dokumentnummer': '1099',
+      'f.zuordnung': 'BR',
+      'f.datum.start': date,
+    });
+    expectJsonParity(result);
+  });
+
+  it('distinguishes missing proceedings from those with sparse or nonmatching citations', async () => {
+    fetchDip
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(Response.json(proceeding('77')))
+      .mockResolvedValueOnce(
+        page(
+          [
+            { id: '1', dokumentart: 'Plenarprotokoll', fundstelle: { id: '91' } },
+            { id: '2', dokumentart: null, fundstelle: null },
+            { id: '3', dokumentart: 'Drucksache', fundstelle: { id: null, dokumentart: null } },
+          ],
+          'steps',
+          3,
+        ),
+      )
+      .mockResolvedValueOnce(page([], 'steps', 3));
+    const input = { kind: 'paper', proceedingId: '77' } as const;
+    const missing = await runToolContract(searchDocuments, input);
+    const noPapers = await runToolContract(searchDocuments, input);
+    expect(missing.structuredContent).toMatchObject({
+      items: [],
+      totalCount: 0,
+      proceedingFound: false,
+    });
+    expect(missing.structuredContent).not.toHaveProperty('verifiedProceedingId');
+    expect(noPapers.structuredContent).toMatchObject({
+      items: [],
+      totalCount: 0,
+      proceedingFound: true,
+      verifiedProceedingId: '77',
+    });
+    expectJsonParity(missing);
+    expectJsonParity(noPapers);
+    expect(fetchDip.mock.calls.map(([url]) => url.pathname)).toEqual([
+      '/api/v1/vorgang/77',
+      '/api/v1/vorgang/77',
+      '/api/v1/vorgangsposition',
+      '/api/v1/vorgangsposition',
+    ]);
+  });
+
+  it('finds BR papers by number and carries the DIP preview total independently', async () => {
+    fetchDip
+      .mockResolvedValueOnce(
+        page(
+          [
+            {
+              id: '84',
+              titel: 'Beschluß zur Änderung',
+              dokumentart: 'Drucksache',
+              dokumentnummer: 'zu905/26',
+              drucksachetyp: 'Antrag',
+              herausgeber: 'BR',
+              datum: date,
+              aktualisiert: updatedAt,
+              urheber: [{ bezeichnung: 'Bundesrat', einbringer: false }],
+              fundstelle: { pdf_url: 'https://www.bundesrat.de/test.pdf#page=3' },
+              vorgangsbezug: [
+                { id: '201', titel: 'Vorlage', vorgangstyp: 'Gesetzgebung' },
+                { id: '202', titel: 'Antrag', vorgangstyp: 'Antrag' },
+              ],
+              vorgangsbezug_anzahl: 7,
+            },
+          ],
+          'docs',
+          1,
+        ),
+      )
+      .mockResolvedValueOnce(page([], 'docs', 1));
+    const result = await runToolContract(searchDocuments, {
+      kind: 'paper',
+      chamber: 'bundesrat',
+      documentNumber: 'zu905/26',
+      documentType: 'Antrag',
+      title: 'Änderung',
+      originator: 'Bundesrat',
+      leadMinistry: 'Bundesministerium der Justiz',
+      term: 21,
+    });
+    const url = fetchDip.mock.calls[0]?.[0];
+    expect(url?.pathname).toBe('/api/v1/drucksache');
+    expect(Object.fromEntries(url?.searchParams ?? [])).toEqual({
+      'f.zuordnung': 'BR',
+      'f.dokumentnummer': 'zu905/26',
+      'f.drucksachetyp': 'Antrag',
+      'f.titel': 'Änderung',
+      'f.urheber': 'Bundesrat',
+      'f.ressort_fdf': 'Bundesministerium der Justiz',
+      'f.wahlperiode': '21',
+    });
+    expect(result.structuredContent).toMatchObject({
+      effectiveFilters: { kind: 'paper', chamber: 'BR', documentNumber: 'zu905/26' },
+      items: [
+        {
+          id: '84',
+          publisher: 'BR',
+          title: 'Beschluß zur Änderung',
+          originators: [{ name: 'Bundesrat', isIntroducer: false }],
+          citation: {
+            designation: 'BR-Drs. zu905/26',
+            pdfUrl: 'https://www.bundesrat.de/test.pdf#page=3',
+          },
+          linkedProceedingPreview: [{ id: '201' }, { id: '202' }],
+          linkedProceedingCount: 7,
+        },
+      ],
+    });
+    expectJsonParity(result);
+  });
+
+  it.each(['title', 'documentType', 'originator', 'leadMinistry'])(
+    'rejects protocol-only misuse of %s',
+    async (key) => {
+      const result = await runToolContract(searchDocuments, { kind: 'protocol', [key]: 'Antrag' });
+      expect(result).toMatchObject({
+        isError: true,
+        structuredContent: { error: { code: Code.InvalidParams } },
+      });
+      expect(text(result)).toContain(key);
+      expect(fetchDip).not.toHaveBeenCalled();
+    },
+  );
+
+  it('queries distinct paper IDs across position pages and never queries the other kind', async () => {
+    const position = (id: string, documentId: string, kind: string) => ({
+      id,
+      vorgang_id: '77',
+      dokumentart: kind,
+      fundstelle: { id: documentId },
+    });
+    const paper = (id: string) => ({
+      id,
+      titel: 'Drucksache',
+      dokumentart: 'Drucksache',
+      dokumentnummer: `21/${id}`,
+      herausgeber: 'BT',
+      datum: date,
+      aktualisiert: updatedAt,
+      vorgangsbezug_anzahl: 6,
+    });
+    fetchDip
+      .mockResolvedValueOnce(Response.json(proceeding('77')))
+      .mockResolvedValueOnce(
+        page(
+          [position('18', '101', 'Drucksache'), position('19', '702', 'Plenarprotokoll')],
+          'p1',
+          4,
+        ),
+      )
+      .mockResolvedValueOnce(page([paper('101')], 'd1', 1))
+      .mockResolvedValueOnce(page([], 'd1', 1))
+      .mockResolvedValueOnce(
+        page([position('20', '101', 'Drucksache'), position('21', '102', 'Drucksache')], 'p2', 4),
+      )
+      .mockResolvedValueOnce(page([paper('102')], 'd2', 1))
+      .mockResolvedValueOnce(page([], 'd2', 1))
+      .mockResolvedValueOnce(page([], 'p2', 4));
+    const input = { kind: 'paper', proceedingId: '00077', chamber: 'BT', limit: 1 } as const;
+    const first = await runToolContract(searchDocuments, input);
+    const second = await runToolContract(searchDocuments, {
+      ...input,
+      cursor: continuation(first),
+      limit: 2,
+    });
+    expect(first.structuredContent).toMatchObject({
+      items: [{ id: '101' }],
+      returnedCount: 1,
+      matchedSoFar: 1,
+      proceedingFound: true,
+      verifiedProceedingId: '77',
+    });
+    expect(second.structuredContent).toMatchObject({
+      items: [{ id: '102' }],
+      returnedCount: 1,
+      matchedSoFar: 2,
+      totalCount: 2,
+      verifiedProceedingId: '77',
+    });
+    expect(second.structuredContent).not.toHaveProperty('nextCursor');
+    expectJsonParity(first);
+    expectJsonParity(second);
+    expect(
+      fetchDip.mock.calls
+        .filter(([url]) => url.pathname.endsWith('/drucksache'))
+        .map(([url]) => [url.searchParams.getAll('f.id'), url.searchParams.get('f.zuordnung')]),
+    ).toEqual([
+      [['101'], 'BT'],
+      [['101'], 'BT'],
+      [['102'], 'BT'],
+      [['102'], 'BT'],
+    ]);
+    expect(fetchDip.mock.calls.some(([url]) => url.pathname.endsWith('/plenarprotokoll'))).toBe(
+      false,
+    );
+  });
+});
+
+describe('activity search', () => {
+  it('keeps printed page and filtered counts while deduplicating activity IDs across position batches', async () => {
+    const speech = (id: string) => ({
+      id,
+      titel: 'Rede zum Gesetz',
+      person_id: '42',
+      aktivitaetsart: 'Rede',
+      datum: date,
+      aktualisiert: updatedAt,
+      wahlperiode: 21,
+      dokumentart: 'Plenarprotokoll',
+      fundstelle: {
+        id: '80',
+        herausgeber: 'BT',
+        dokumentnummer: '21/50',
+        seite: '351 B',
+        pdf_url: 'https://dserver.bundestag.de/protocol.pdf#P.351',
+      },
+      vorgangsbezug: [
+        {
+          id: '201',
+          titel: 'Anderer Vorgang',
+          vorgangstyp: 'Gesetzgebung',
+          vorgangsposition: 'Beratung',
+        },
+      ],
+      vorgangsbezug_anzahl: 11,
+    });
+    fetchDip
+      .mockResolvedValueOnce(Response.json(proceeding('77')))
+      .mockResolvedValueOnce(
+        page(
+          [
+            { id: '1', dokumentart: null, fundstelle: null },
+            { id: '2', dokumentart: 'Drucksache', fundstelle: { id: null, dokumentart: null } },
+          ],
+          'p1',
+          3,
+        ),
+      )
+      .mockResolvedValueOnce(
+        page([{ ...speech('64'), aktivitaetsart: 'Zusatzfrage' }, speech('65')], 'a1', 2),
+      )
+      .mockResolvedValueOnce(page([], 'a1', 2))
+      .mockResolvedValueOnce(page([{ id: '3' }], 'p2', 3))
+      .mockResolvedValueOnce(page([speech('65'), speech('66')], 'a2', 2))
+      .mockResolvedValueOnce(page([], 'a2', 2))
+      .mockResolvedValueOnce(page([], 'p2', 3));
+    const result = await runToolContract(searchActivities, {
+      proceedingId: '77',
+      personId: ' 00042 ',
+      activityType: 'Rede',
+      dateFrom: date,
+      term: 21,
+    });
+    expect(result.structuredContent).toMatchObject({
+      returnedCount: 2,
+      matchedSoFar: 2,
+      totalCount: 2,
+      proceedingFound: true,
+      verifiedProceedingId: '77',
+      items: [
+        {
+          id: '65',
+          personId: '42',
+          activityType: 'Rede',
+          documentCitation: {
+            designation: 'BT-PlPr. 21/50',
+            page: '351 B',
+            pdfUrl: 'https://dserver.bundestag.de/protocol.pdf#P.351',
+          },
+          linkedProceedingPreview: [{ id: '201', positionName: 'Beratung' }],
+          linkedProceedingCount: 11,
+        },
+        { id: '66' },
+      ],
+    });
+    expect(result.structuredContent).not.toHaveProperty('candidateCount');
+    expectJsonParity(result);
+    const batches = fetchDip.mock.calls.filter(([url]) => url.pathname.endsWith('/aktivitaet'));
+    expect(batches.map(([url]) => url.searchParams.getAll('f.vorgangsposition_id'))).toEqual([
+      ['1', '2'],
+      ['1', '2'],
+      ['3'],
+      ['3'],
+    ]);
+    expect(batches.map(([url]) => url.searchParams.get('f.person_id'))).toEqual([
+      '42',
+      '42',
+      '42',
+      '42',
+    ]);
+    expect(batches[0]?.[0].searchParams.get('f.datum.start')).toBe(date);
+    expect(batches[0]?.[0].searchParams.has('f.aktivitaetsart')).toBe(false);
+  });
+
+  it('stops an in-flight request when the MCP caller cancels', async () => {
+    const controller = new AbortController();
+    let signal: AbortSignal | null | undefined;
+    const started = Promise.withResolvers<void>();
+    fetchDip.mockImplementationOnce((_url, request) => {
+      signal = request?.signal;
+      started.resolve();
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(signal?.reason), { once: true });
+      });
+    });
+    const pending = runToolContract(
+      searchActivities,
+      { personName: 'Schmidt, Anna' },
+      { context: { signal: controller.signal } },
+    );
+    await started.promise;
+    controller.abort(new DOMException('Parliament search cancelled by caller.', 'AbortError'));
+    const result = await pending;
+    expect(signal?.aborted).toBe(true);
+    expect(result).toMatchObject({
+      isError: true,
+      structuredContent: { error: { code: Code.RequestCancelled } },
+    });
+    expect(text(result)).toContain('Parliament search cancelled by caller.');
+    expect(fetchDip).toHaveBeenCalledTimes(1);
+    expect(fetchDip.mock.calls[0]?.[0].searchParams.get('f.person')).toBe('Schmidt Anna');
+  });
+
+  it.each([{}, { personId: '1', personName: 'Schmidt' }, { personId: '0' }])(
+    'rejects invalid scope %j',
+    async (input) => {
+      const result = await runToolContract(searchActivities, input);
+      expect(result).toMatchObject({
+        isError: true,
+        structuredContent: { error: { code: Code.InvalidParams } },
+      });
+      expect(fetchDip).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe('search continuations', () => {
+  it('returns 100 matches at the page cap and preserves the exact count on the last short page', async () => {
+    fetchDip
+      .mockResolvedValueOnce(
+        page(
+          Array.from({ length: 100 }, (_, i) => proceeding(String(i + 1))),
+          'first',
+          101,
+        ),
+      )
+      .mockResolvedValueOnce(page([proceeding('101')], 'last', 101))
+      .mockResolvedValueOnce(page([], 'last', 101));
+    const first = await runToolContract(searchProceedings, { limit: 100 });
+    expect(first.structuredContent).toMatchObject({
+      returnedCount: 100,
+      matchedSoFar: 100,
+      totalCount: 101,
+    });
+    expect(
+      searchProceedings.output.parse(first.structuredContent).items.map((row) => row.id),
+    ).toEqual(Array.from({ length: 100 }, (_, i) => String(i + 1)));
+    const second = await runToolContract(searchProceedings, {
+      limit: 100,
+      cursor: continuation(first),
+    });
+    expect(second.structuredContent).toMatchObject({
+      returnedCount: 1,
+      matchedSoFar: 101,
+      totalCount: 101,
+      items: [{ id: '101' }],
+    });
+    expect(second.structuredContent).not.toHaveProperty('nextCursor');
+    expectJsonParity(first);
+    expectJsonParity(second);
+  });
+
+  it('replays buffered rows and rejects a different caller, tool, filter, or expired cursor', async () => {
+    fetchDip.mockResolvedValueOnce(
+      page([proceeding('41'), proceeding('42'), proceeding('43')], 'upstream-secret-cursor', 3),
+    );
+    const context = {
+      tenantId: 'parliament',
+      auth: { sub: 'caller', clientId: 'client', scopes: [] },
+    };
+    const first = await runToolContract(
+      searchProceedings,
+      { title: 'Wasser', limit: 1 },
+      { context },
+    );
+    expect(first.structuredContent).toMatchObject({
+      items: [{ id: '41' }],
+      nextCursor: expect.any(String),
+      matchedSoFar: 1,
+      totalCount: 3,
+    });
+    expect(text(first)).not.toContain('upstream-secret-cursor');
+    const args = { title: 'Wasser', limit: 1, cursor: continuation(first) };
+    const [next, replay] = await Promise.all([
+      runToolContract(searchProceedings, args, { context }),
+      runToolContract(searchProceedings, args, { context }),
+    ]);
+    for (const result of [next, replay]) {
+      expect(result.structuredContent).toMatchObject({
+        items: [{ id: '42' }],
+        matchedSoFar: 2,
+        totalCount: 3,
+      });
+      expectJsonParity(result);
+    }
+    expect(continuation(next)).not.toBe(continuation(replay));
+    const anotherCaller = { ...context, auth: { ...context.auth, sub: 'other' } };
+    const failures = await Promise.all([
+      runToolContract(searchProceedings, args, { context: anotherCaller }),
+      runToolContract(searchProceedings, { ...args, title: 'Luft' }, { context }),
+      runToolContract(searchPersons, { term: 21, cursor: args.cursor }, { context }),
+    ]);
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 15 * 60_000 + 1);
+    try {
+      failures.push(await runToolContract(searchProceedings, args, { context }));
+    } finally {
+      vi.restoreAllMocks();
+    }
+    for (const failure of failures) {
+      expect(failure).toMatchObject({
+        isError: true,
+        structuredContent: {
+          error: { code: Code.InvalidParams, data: { reason: 'invalid_cursor' } },
+        },
+      });
+      expect(text(failure)).toContain('Restart the same tool without its cursor');
+    }
+    expect(fetchDip).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('DIP error recovery', () => {
+  it('returns the declared malformed-page recovery and does not expose source data', async () => {
+    fetchDip.mockResolvedValueOnce(
+      Response.json({ documents: 'sensitive source value', numFound: 3, cursor: 'next' }),
+    );
+    const result = await runToolContract(searchProceedings, {});
+    expect(result).toMatchObject({
+      isError: true,
+      structuredContent: {
+        error: {
+          code: Code.SerializationError,
+          data: {
+            reason: 'dip_invalid_response',
+            recovery: { hint: expect.stringContaining('Retry the same tool') },
+          },
+        },
+      },
+    });
+    expect(text(result)).toContain('dip_invalid_response');
+    expect(text(result)).toContain('Retry the same tool');
+    expect(JSON.stringify(result)).not.toContain('sensitive source value');
+    expect(fetchDip).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [400, Code.InvalidParams, 'dip_rejected_request', 'bundestag_list_reference', 1],
+    [401, Code.ConfigurationError, 'dip_unauthorized', 'BUNDESTAG_API_KEY', 1],
+    [429, Code.ServiceUnavailable, 'dip_rate_limited', 'Retry the same tool', 3],
+    [503, Code.ServiceUnavailable, 'dip_unavailable', 'Retry the same tool', 3],
+  ] as const)(
+    'returns a safe %i failure on both surfaces',
+    async (status, code, reason, hint, attempts) => {
+      vi.useFakeTimers();
+      for (let attempt = 0; attempt < attempts; attempt++) {
+        fetchDip.mockResolvedValueOnce(
+          new Response('private upstream body fixture-key', {
+            status,
+            headers: { 'retry-after': '600' },
+          }),
+        );
+      }
+      const pending = runToolContract(searchProceedings, { title: 'Gesetz' });
+      await vi.runAllTimersAsync();
+      const result = await pending;
+      expect(result).toMatchObject({
+        isError: true,
+        structuredContent: {
+          error: { code, data: { reason, recovery: { hint: expect.stringContaining(hint) } } },
+        },
+      });
+      expect(text(result)).toContain(reason);
+      expect(text(result)).toContain(hint);
+      expect(JSON.stringify(result)).not.toMatch(/private upstream body|fixture-key/);
+      expect(fetchDip).toHaveBeenCalledTimes(attempts);
+      if (status === 429 || status === 503) {
+        expect(result.structuredContent).toMatchObject({
+          error: { data: { retryable: true, retryAfter: 5 } },
+        });
+      }
+    },
+  );
+});

@@ -1,0 +1,50 @@
+/** tests/helpers/dip.ts — DIP HTTP fixtures and MCP response assertions. */
+
+import { z } from '@cyanheads/mcp-ts-core';
+import { afterEach, beforeEach, expect, vi } from 'vitest';
+import { disposeDipService, initDipService } from '@/services/dip/dip-service.js';
+
+export const date = '2025-04-01';
+export const updatedAt = '2025-04-03T05:06:07Z';
+
+export function useDip() {
+  const fetchMock = vi.fn<(url: URL, request?: RequestInit) => Promise<Response>>(async (url) => {
+    throw new Error(`Unexpected DIP request: ${url}`);
+  });
+  beforeEach(() => {
+    fetchMock.mockReset();
+    vi.stubEnv('BUNDESTAG_API_KEY', 'fixture-key');
+    vi.stubGlobal('fetch', fetchMock);
+    initDipService();
+  });
+  afterEach(() => {
+    disposeDipService();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    vi.useRealTimers();
+  });
+  return fetchMock;
+}
+
+/** Model DIP's cursor protocol, including the unchanged terminal cursor. */
+export function page<T extends { id: string }>(documents: T[], cursor: string, numFound: number) {
+  return Response.json({ documents, cursor, numFound });
+}
+
+export function text(result: { content: { type: string; text?: string }[] }) {
+  return result.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n');
+}
+
+export function expectJsonParity(
+  result: Parameters<typeof text>[0] & {
+    structuredContent?: unknown;
+    isError?: boolean | undefined;
+  },
+) {
+  expect(result.isError).not.toBe(true);
+  expect(JSON.parse(text(result))).toEqual(result.structuredContent);
+}
+
+export function continuation(result: { structuredContent?: unknown }) {
+  return z.object({ nextCursor: z.string() }).parse(result.structuredContent).nextCursor;
+}

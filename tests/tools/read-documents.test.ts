@@ -1,0 +1,531 @@
+/** Tests for document identity, citation, Unicode text and reverse traversal. */
+
+import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
+import { expect, it } from 'vitest';
+import { getDocument } from '@/mcp-server/tools/definitions/get-document.tool.js';
+import {
+  continuation,
+  date,
+  expectJsonParity,
+  page,
+  text,
+  updatedAt,
+  useDip,
+} from '../helpers/dip.js';
+import { pdfResponse, syntheticPdf } from '../helpers/synthetic-pdf.js';
+
+const fetchDip = useDip();
+const pdfUrl = 'https://dserver.bundestag.de/btd/21/000/2100123.pdf';
+const protocolPdfUrl = 'https://dserver.bundestag.de/brp/1099.pdf';
+const paper = {
+  id: '101',
+  titel: 'Gesetzentwurf',
+  dokumentart: 'Drucksache',
+  dokumentnummer: '21/123',
+  herausgeber: 'BT',
+  datum: date,
+  aktualisiert: updatedAt,
+  wahlperiode: 21,
+  fundstelle: { pdf_url: pdfUrl },
+};
+const protocol = {
+  ...paper,
+  id: '202',
+  titel: 'Plenarsitzung',
+  dokumentart: 'Plenarprotokoll',
+  dokumentnummer: '1099',
+  herausgeber: 'BR',
+  fundstelle: { pdf_url: protocolPdfUrl },
+};
+const position = {
+  id: '303',
+  titel: 'Beratung',
+  vorgang_id: '404',
+  vorgangsposition: 'Beratung',
+  zuordnung: 'BR',
+  datum: date,
+  aktualisiert: updatedAt,
+  dokumentart: 'Drucksache',
+  fundstelle: {
+    id: '101',
+    herausgeber: 'BT',
+    dokumentnummer: '21/123',
+    seite: '7A–8C',
+    anfangsseite: 7,
+    endseite: 8,
+    anfangsquadrant: 'A',
+    endquadrant: 'C',
+    pdf_url: `${pdfUrl}#page=7`,
+  },
+};
+
+function read(input: Parameters<typeof runToolContract<typeof getDocument>>[1]) {
+  return runToolContract(getDocument, input);
+}
+
+function expectFailure(result: Awaited<ReturnType<typeof read>>, reason: string, recovery: string) {
+  expect(result.isError).toBe(true);
+  expect(result.structuredContent).toMatchObject({
+    error: { data: { reason, recovery: { hint: expect.stringContaining(recovery) } } },
+  });
+  expect(text(result)).toContain(recovery);
+}
+
+it('reads Unicode DIP text verbatim', async () => {
+  fetchDip
+    .mockResolvedValueOnce(Response.json(paper))
+    .mockResolvedValueOnce(Response.json({ ...paper, text: 'A🗳e\u0301\n Z' }));
+  const first = await read({
+    kind: 'paper',
+    documentId: ' 00101 ',
+    offsetChars: 1,
+    limitChars: 4,
+  });
+  expectJsonParity(first);
+  expect(first.structuredContent).toMatchObject({
+    found: true,
+    effectiveFilters: { documentId: '101' },
+    document: { citation: { designation: 'BT-Drs. 21/123', pdfUrl } },
+    textStatus: 'available',
+    textSource: 'dip',
+    text: '🗳e\u0301\n',
+    offsetChars: 1,
+    endOffsetChars: 5,
+    nextOffsetChars: 5,
+    totalLengthChars: 7,
+    textRevision: expect.stringMatching(/^[a-f0-9]{64}$/),
+  });
+  expect(fetchDip.mock.calls.map(([url]) => url.pathname)).toEqual([
+    '/api/v1/drucksache/101',
+    '/api/v1/drucksache-text/101',
+  ]);
+
+  const { textRevision } = getDocument.output.parse(first.structuredContent);
+  fetchDip
+    .mockResolvedValueOnce(Response.json(paper))
+    .mockResolvedValueOnce(Response.json({ ...paper, text: 'A🗳e\u0301\n Z' }));
+  const second = await read({ kind: 'paper', documentId: '101', offsetChars: 5, textRevision });
+  expectJsonParity(second);
+  expect(second.structuredContent).toMatchObject({ text: ' Z', endOffsetChars: 7, textRevision });
+  expect(second.structuredContent).not.toHaveProperty('nextOffsetChars');
+});
+
+it('reads and resumes the verified pages of a cited document', async () => {
+  const bytes = syntheticPdf([['Cover'], ['A🗳BC'], ['DE']], {
+    labels: { index: 1, firstPrinted: 7 },
+  });
+  fetchDip
+    .mockResolvedValueOnce(Response.json(paper))
+    .mockResolvedValueOnce(Response.json(position))
+    .mockResolvedValueOnce(pdfResponse(bytes))
+    .mockResolvedValueOnce(Response.json(paper))
+    .mockResolvedValueOnce(Response.json(position))
+    .mockResolvedValueOnce(pdfResponse(bytes));
+  const input = { kind: 'paper', documentId: '101', positionId: '303' } as const;
+  const first = await read({ ...input, offsetChars: 1, limitChars: 4 });
+  expectJsonParity(first);
+  expect(first.structuredContent).toMatchObject({
+    found: true,
+    positionCitation: {
+      documentId: '101',
+      publisher: 'BT',
+      page: '7A–8C',
+      startPage: 7,
+      endPage: 8,
+      startQuadrant: 'A',
+      endQuadrant: 'C',
+      pdfUrl: `${pdfUrl}#page=7`,
+    },
+    printedPageRange: { startPage: 7, endPage: 8 },
+    textStatus: 'available',
+    textSource: 'pdf',
+    pages: [
+      { printedPage: 7, physicalPage: 2, text: '🗳BC', offsetChars: 1, endOffsetChars: 4 },
+      { printedPage: 8, physicalPage: 3, text: 'D', offsetChars: 4, endOffsetChars: 5 },
+    ],
+    offsetChars: 1,
+    endOffsetChars: 5,
+    nextOffsetChars: 5,
+    totalLengthChars: 6,
+    textRevision: expect.stringMatching(/^[a-f0-9]{64}$/),
+  });
+  expect(first.structuredContent).not.toHaveProperty('text');
+  expect(fetchDip.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+    '/api/v1/drucksache/101',
+    '/api/v1/vorgangsposition/303',
+    '/btd/21/000/2100123.pdf',
+  ]);
+  const { textRevision } = getDocument.output.parse(first.structuredContent);
+  const second = await read({ ...input, offsetChars: 5, textRevision });
+  expectJsonParity(second);
+  expect(second.structuredContent).toMatchObject({
+    pages: [{ printedPage: 8, physicalPage: 3, text: 'E', offsetChars: 5, endOffsetChars: 6 }],
+    endOffsetChars: 6,
+    textRevision,
+  });
+  expect(second.structuredContent).not.toHaveProperty('nextOffsetChars');
+});
+
+it('reads a direct printed page of a protocol without retrieving DIP full text', async () => {
+  fetchDip.mockResolvedValueOnce(Response.json(protocol)).mockResolvedValueOnce(
+    pdfResponse(
+      syntheticPdf([['Cover'], ['Sitzungsrede']], {
+        labels: { index: 1, firstPrinted: 469 },
+      }),
+    ),
+  );
+  const input = { kind: 'protocol', documentId: '202', startPage: 469 } as const;
+  const result = await read(input);
+  expectJsonParity(result);
+  expect(result.structuredContent).toMatchObject({
+    textSource: 'pdf',
+    printedPageRange: { startPage: 469, endPage: 469 },
+    pages: [{ printedPage: 469, physicalPage: 2, text: 'Sitzungsrede' }],
+  });
+  expect(fetchDip.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+    '/api/v1/plenarprotokoll/202',
+    '/brp/1099.pdf',
+  ]);
+});
+
+it.each([
+  [{ offsetChars: 5 }, 'invalid_offset'],
+  [{ offsetChars: 1, textRevision: 'stale-revision' }, 'text_changed'],
+] as const)('enforces offsets and revisions on PDF text (%j)', async (options, reason) => {
+  fetchDip.mockResolvedValueOnce(Response.json(protocol)).mockResolvedValueOnce(
+    pdfResponse(
+      syntheticPdf([['Rede']], {
+        labels: { index: 0, firstPrinted: 469 },
+      }),
+    ),
+  );
+  const input = { kind: 'protocol', documentId: '202', startPage: 469, ...options } as const;
+  expectFailure(await read(input), reason, 'offsetChars 0');
+});
+
+it('resolves a Bundesrat protocol by designation and term and exposes its PDF when text is absent', async () => {
+  const protocolPdf =
+    'https://www.bundesrat.de/SharedDocs/downloads/DE/plenarprotokolle/2025/Plenarprotokoll-1099.pdf';
+  fetchDip
+    .mockResolvedValueOnce(
+      page(
+        [
+          { ...protocol, id: '203', herausgeber: 'BT' },
+          { ...protocol, id: '204', wahlperiode: 20 },
+          { ...protocol, fundstelle: { pdf_url: protocolPdf } },
+        ],
+        'end',
+        3,
+      ),
+    )
+    .mockResolvedValueOnce(page([], 'end', 3))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }));
+  const result = await read({
+    kind: 'protocol',
+    documentNumber: 'BR-PlPr. 1099',
+    chamber: 'Bundesrat',
+    term: 21,
+  });
+  expectJsonParity(result);
+  expect(result.structuredContent).toMatchObject({
+    found: true,
+    effectiveFilters: { kind: 'protocol', documentNumber: '1099', chamber: 'BR', term: 21 },
+    document: { id: '202', citation: { designation: 'BR-PlPr. 1099', pdfUrl: protocolPdf } },
+    textStatus: 'unavailable',
+    textUnavailableReason: 'dip_text_unavailable',
+    guidance: expect.stringContaining('official PDF'),
+  });
+  expect(result.structuredContent).not.toHaveProperty('text');
+  const query = fetchDip.mock.calls[0]?.[0];
+  expect(query?.pathname).toBe('/api/v1/plenarprotokoll');
+  expect(query?.searchParams.get('f.dokumentnummer')).toBe('1099');
+  expect(query?.searchParams.get('f.zuordnung')).toBe('BR');
+  expect(query?.searchParams.get('f.wahlperiode')).toBe('21');
+  expect(fetchDip.mock.calls[2]?.[0].pathname).toBe('/api/v1/plenarprotokoll-text/202');
+});
+
+it.each([
+  { documentNumber: 'BT-PlPr. 21/123', chamber: 'BT' },
+  { documentNumber: 'BR-Drs. 21/123', chamber: 'BT' },
+  { documentNumber: '21/123' },
+  { documentId: '101', documentNumber: '21/123', chamber: 'BT' },
+  { documentId: '101', term: 21 },
+  { documentId: '101', mode: 'proceedings', offsetChars: 0 },
+  { documentId: '101', limit: 1 },
+] as const)('rejects conflicting selectors or mode arguments before HTTP (%j)', async (input) => {
+  expectFailure(
+    await read({ kind: 'paper', ...input }),
+    'invalid_reference',
+    'bundestag_list_reference',
+  );
+  expect(fetchDip).not.toHaveBeenCalled();
+});
+
+it('reports a by-ID publisher disagreement as a lookup miss', async () => {
+  fetchDip.mockResolvedValueOnce(Response.json(paper));
+  const result = await read({ kind: 'paper', documentId: '101', chamber: 'BR' });
+  expectJsonParity(result);
+  expect(result.structuredContent).toMatchObject({
+    found: false,
+    guidance: expect.stringContaining('bundestag_search_documents'),
+  });
+  expect(fetchDip).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  { startPage: 8, endPage: 7 },
+  { endPage: 8 },
+  { positionId: '303', startPage: 7 },
+  { kind: 'paper', startPage: 7 },
+  { mode: 'proceedings', startPage: 7 },
+] as const)('rejects an invalid printed-page selector before HTTP (%j)', async (input) => {
+  const result = await read({ kind: 'protocol', documentId: '202', ...input });
+  expectFailure(result, 'invalid_reference', 'bundestag_list_reference');
+  expect(fetchDip).not.toHaveBeenCalled();
+});
+
+it('returns the citation and an unavailable reason when the printed range cannot be proved', async () => {
+  fetchDip.mockResolvedValueOnce(Response.json(paper)).mockResolvedValueOnce(
+    Response.json({
+      ...position,
+      fundstelle: { ...position.fundstelle, seite: 'ff.', endseite: null },
+    }),
+  );
+  const result = await read({ kind: 'paper', documentId: '101', positionId: '303' });
+  expectJsonParity(result);
+  expect(result.structuredContent).toMatchObject({
+    found: true,
+    textSource: 'pdf',
+    textStatus: 'unavailable',
+    textUnavailableReason: 'missing_printed_page_range',
+    positionCitation: { page: 'ff.', pdfUrl: `${pdfUrl}#page=7` },
+    guidance: expect.stringContaining('official PDF link'),
+  });
+  expect(result.structuredContent).not.toHaveProperty('pages');
+  expect(fetchDip).toHaveBeenCalledTimes(2);
+});
+
+it('keeps the official citation when no PDF page matches the requested number', async () => {
+  fetchDip
+    .mockResolvedValueOnce(Response.json(protocol))
+    .mockResolvedValueOnce(
+      pdfResponse(syntheticPdf([['A physical page without a printed label']])),
+    );
+  const input = { kind: 'protocol', documentId: '202', startPage: 469 } as const;
+  const result = await read(input);
+  expectJsonParity(result);
+  expect(result.structuredContent).toMatchObject({
+    found: true,
+    document: { citation: { pdfUrl: protocolPdfUrl } },
+    textSource: 'pdf',
+    textStatus: 'unavailable',
+    textUnavailableReason: 'printed_pages_unmapped',
+    printedPageRange: { startPage: 469, endPage: 469 },
+    guidance: expect.stringContaining('official PDF link'),
+  });
+  expect(result.structuredContent).not.toHaveProperty('pages');
+  expect(fetchDip).toHaveBeenCalledTimes(2);
+});
+
+it('reports an empty by-number lookup without requesting text', async () => {
+  fetchDip
+    .mockResolvedValueOnce(page([{ ...paper, dokumentnummer: '21/123-A' }], 'end', 1))
+    .mockResolvedValueOnce(page([], 'end', 1));
+  const result = await read({ kind: 'paper', documentNumber: '21/123', chamber: 'BT' });
+  expectJsonParity(result);
+  expect(result.structuredContent).toMatchObject({
+    found: false,
+    guidance: expect.stringContaining('bundestag_search_documents'),
+  });
+  expect(fetchDip.mock.calls.map(([url]) => url.pathname)).toEqual([
+    '/api/v1/drucksache',
+    '/api/v1/drucksache',
+  ]);
+});
+
+it('rejects a character limit above the cap before HTTP', async () => {
+  const result = await read({ kind: 'paper', documentId: '101', limitChars: 40_001 });
+  expect(result.isError).toBe(true);
+  expect(text(result)).toContain('limitChars');
+  expect(fetchDip).not.toHaveBeenCalled();
+});
+
+it('rejects a text record with a conflicting number', async () => {
+  fetchDip
+    .mockResolvedValueOnce(Response.json(paper))
+    .mockResolvedValueOnce(
+      Response.json({ ...paper, dokumentnummer: '21/124', text: 'Andere Vorlage' }),
+    );
+  const result = await read({ kind: 'paper', documentId: '101' });
+  expectFailure(result, 'dip_invalid_response', 'Report a repeated invalid response');
+});
+
+it('reports ambiguity found across upstream pages', async () => {
+  fetchDip
+    .mockResolvedValueOnce(page([paper], 'next', 2))
+    .mockResolvedValueOnce(page([{ ...paper, id: '102', wahlperiode: 20 }], 'end', 2))
+    .mockResolvedValueOnce(page([], 'end', 2));
+  const result = await read({ kind: 'paper', documentNumber: '21/123', chamber: 'BT' });
+  expectFailure(result, 'ambiguous_document', 'bundestag_search_documents');
+  expect(result.structuredContent).toMatchObject({
+    error: {
+      data: {
+        candidates: [
+          { documentId: '101', term: 21 },
+          { documentId: '102', term: 20 },
+        ],
+      },
+    },
+  });
+  expect(fetchDip.mock.calls[1]?.[0].searchParams.get('cursor')).toBe('next');
+});
+
+it.each([{ id: '102' }, { herausgeber: 'BR' }, { dokumentart: 'Plenarprotokoll' }])(
+  'rejects a step citing a different document (%j)',
+  async (override) => {
+    fetchDip
+      .mockResolvedValueOnce(Response.json(paper))
+      .mockResolvedValueOnce(
+        Response.json({ ...position, fundstelle: { ...position.fundstelle, ...override } }),
+      );
+    const result = await read({ kind: 'paper', documentId: '101', positionId: '303' });
+    expectFailure(result, 'position_document_mismatch', 'bundestag_get_proceeding');
+    expect(fetchDip).toHaveBeenCalledTimes(2);
+  },
+);
+
+it.each([
+  [{ offsetChars: 4 }, 'invalid_offset'],
+  [{ offsetChars: 1, textRevision: 'old' }, 'text_changed'],
+] as const)('recovers from a bad offset or stale revision (%j)', async (input, reason) => {
+  fetchDip
+    .mockResolvedValueOnce(Response.json(paper))
+    .mockResolvedValueOnce(Response.json({ ...paper, text: 'Ä🗳Z' }));
+  expectFailure(
+    await read({ kind: 'paper', documentId: '101', ...input }),
+    reason,
+    'offsetChars 0',
+  );
+});
+
+it('accepts the character cap and the exact end offset', async () => {
+  fetchDip
+    .mockResolvedValueOnce(Response.json(paper))
+    .mockResolvedValueOnce(Response.json({ ...paper, text: '🗳'.repeat(40_001) }))
+    .mockResolvedValueOnce(Response.json(paper))
+    .mockResolvedValueOnce(Response.json({ ...paper, text: '🗳' }));
+  const capped = await read({ kind: 'paper', documentId: '101', limitChars: 40_000 });
+  expectJsonParity(capped);
+  expect(capped.structuredContent).toMatchObject({
+    nextOffsetChars: 40_000,
+    totalLengthChars: 40_001,
+  });
+  expect(getDocument.output.parse(capped.structuredContent).text).toBe('🗳'.repeat(40_000));
+  const end = await read({ kind: 'paper', documentId: '101', offsetChars: 1 });
+  expectJsonParity(end);
+  expect(end.structuredContent).toMatchObject({ text: '', endOffsetChars: 1 });
+  expect(end.structuredContent).not.toHaveProperty('nextOffsetChars');
+});
+
+it.each([
+  ['paper', paper, 'f.drucksache'],
+  ['protocol', protocol, 'f.plenarprotokoll'],
+] as const)('pages the complete reverse join for %s', async (kind, document, filter) => {
+  const proceeding = {
+    titel: 'Beratung',
+    vorgangstyp: 'Gesetzgebung',
+    wahlperiode: 21,
+    aktualisiert: updatedAt,
+  };
+  fetchDip
+    .mockResolvedValueOnce(
+      Response.json({
+        ...document,
+        vorgangsbezug: [{ ...proceeding, id: '401' }],
+        vorgangsbezug_anzahl: 2,
+      }),
+    )
+    .mockResolvedValueOnce(page([{ ...proceeding, id: '401' }], 'next', 2))
+    .mockResolvedValueOnce(Response.json(document))
+    .mockResolvedValueOnce(
+      page([{ ...proceeding, id: '402', initiative: ['Bundesrat'] }], 'end', 2),
+    )
+    .mockResolvedValueOnce(page([], 'end', 2));
+  const input = { kind, documentId: document.id, mode: 'proceedings' as const };
+  const first = await read({ ...input, limit: 1 });
+  expectJsonParity(first);
+  expect(first.structuredContent).toMatchObject({
+    proceedings: [{ id: '401' }],
+    matchedSoFar: 1,
+    nextCursor: expect.any(String),
+  });
+  const second = await read({ ...input, cursor: continuation(first) });
+  expectJsonParity(second);
+  expect(second.structuredContent).toMatchObject({
+    proceedings: [{ id: '402', initiatives: ['Bundesrat'] }],
+    matchedSoFar: 2,
+    totalCount: 2,
+  });
+  expect(second.structuredContent).not.toHaveProperty('nextCursor');
+  for (const index of [1, 3, 4]) {
+    const url = fetchDip.mock.calls[index]?.[0];
+    expect(url?.pathname).toBe('/api/v1/vorgang');
+    expect(url?.searchParams.get(filter)).toBe(document.id);
+  }
+});
+
+it('rejects a reverse lookup cursor reused with a different selector for the same document', async () => {
+  const proceeding = {
+    titel: 'Beratung',
+    vorgangstyp: 'Gesetzgebung',
+    wahlperiode: 21,
+    aktualisiert: updatedAt,
+  };
+  const reverseRequests: URL[] = [];
+  fetchDip.mockImplementation(async (url) => {
+    switch (url.pathname) {
+      case '/api/v1/drucksache':
+        return page(url.searchParams.has('cursor') ? [] : [paper], 'paper-end', 1);
+      case '/api/v1/drucksache/101':
+        return Response.json(paper);
+      case '/api/v1/vorgang':
+        reverseRequests.push(url);
+        switch (url.searchParams.get('cursor')) {
+          case null:
+            return page([{ ...proceeding, id: '401' }], 'first', 2);
+          case 'first':
+            return page([{ ...proceeding, id: '402' }], 'last', 2);
+          default:
+            return page([], 'last', 2);
+        }
+      default:
+        return new Response(null, { status: 418 });
+    }
+  });
+  const input = {
+    kind: 'paper',
+    mode: 'proceedings',
+    documentNumber: '21/123',
+    chamber: 'BT',
+    term: 21,
+  } as const;
+  const first = await read({ ...input, limit: 1 });
+  expectJsonParity(first);
+  expect(first.structuredContent).toMatchObject({
+    document: { id: '101' },
+    proceedings: [{ id: '401' }],
+  });
+  const cursor = continuation(first);
+  const switched = await read({ kind: 'paper', mode: 'proceedings', documentId: '101', cursor });
+  expectFailure(switched, 'invalid_cursor', 'Restart the same tool without its cursor');
+  expect(reverseRequests).toHaveLength(1);
+
+  const resumed = await read({ ...input, documentNumber: 'BT-Drs. 21/123', cursor });
+  expectJsonParity(resumed);
+  expect(resumed.structuredContent).toMatchObject({
+    document: { id: '101' },
+    proceedings: [{ id: '402' }],
+    matchedSoFar: 2,
+    totalCount: 2,
+  });
+});

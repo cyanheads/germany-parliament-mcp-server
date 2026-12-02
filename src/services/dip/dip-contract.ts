@@ -1,0 +1,135 @@
+/** src/services/dip/dip-contract.ts — shared DIP attribution and response contracts. */
+
+import { z } from '@cyanheads/mcp-ts-core';
+import { JsonRpcErrorCode as Code, McpError } from '@cyanheads/mcp-ts-core/errors';
+
+/** Source credit and reuse statement for DIP responses. */
+export const DIP_ATTRIBUTION = {
+  source: 'Deutscher Bundestag/Bundesrat – DIP',
+  sourceUrl: 'https://dip.bundestag.de/',
+  reuse: 'DIP provides these data free of charge, including for commercial reuse.',
+} as const;
+
+/** Paging fields shared by DIP list results. */
+export const listMetadataShape = {
+  returnedCount: z.number().int().nonnegative().describe('Number of rows in this response'),
+  matchedSoFar: z
+    .number()
+    .int()
+    .nonnegative()
+    .describe('Number of matching rows through this page'),
+  totalCount: z.number().int().nonnegative().optional().describe('Exact total when available'),
+  nextCursor: z.string().optional().describe('Continuation for the same tool and filters'),
+  candidateCount: z
+    .number()
+    .int()
+    .nonnegative()
+    .optional()
+    .describe('DIP candidates before local filtering'),
+  candidateCountScope: z
+    .literal('DIP endpoint results')
+    .optional()
+    .describe('Scope of the candidate count'),
+};
+
+/** Tool error contract entries produced by the DIP service. */
+export const DIP_ERRORS = {
+  invalid_cursor: {
+    reason: 'invalid_cursor',
+    code: Code.InvalidParams,
+    when: 'The continuation is missing, expired, or bound to a different query or caller.',
+    recovery:
+      'Restart the same tool without its cursor, then continue with the new cursor and the same filters.',
+    thrownBy: 'service',
+  },
+  invalid_reference: {
+    reason: 'invalid_reference',
+    code: Code.InvalidParams,
+    when: 'An identifier or qualified document number is invalid.',
+    recovery:
+      'Call bundestag_list_reference with topic identifiers, then retry with a DIP ID or a chamber-qualified document number.',
+  },
+  ambiguous_document: {
+    reason: 'ambiguous_document',
+    code: Code.InvalidParams,
+    when: 'Multiple DIP documents match the supplied number and chamber.',
+    recovery:
+      'Call bundestag_search_documents with kind, chamber, number and term, then retry bundestag_get_document with the matching document ID.',
+  },
+  position_document_mismatch: {
+    reason: 'position_document_mismatch',
+    code: Code.InvalidParams,
+    when: 'The position does not cite the requested document.',
+    recovery:
+      'Call bundestag_get_proceeding and use the cited document kind and ID from that position.',
+  },
+  text_changed: {
+    reason: 'text_changed',
+    code: Code.InvalidParams,
+    when: 'The text revision differs from the supplied revision.',
+    recovery:
+      'Call bundestag_get_document from offsetChars 0 and continue with the new text revision and offsets.',
+  },
+  invalid_offset: {
+    reason: 'invalid_offset',
+    code: Code.InvalidParams,
+    when: 'The offset exceeds the length of the available text.',
+    recovery:
+      'Call bundestag_get_document from offsetChars 0 and continue with the new text revision and offsets.',
+  },
+  dip_unauthorized: {
+    reason: 'dip_unauthorized',
+    code: Code.ConfigurationError,
+    when: 'DIP refused the configured API key.',
+    recovery:
+      'Set BUNDESTAG_API_KEY to a current key from the DIP API help page, then retry the tool.',
+    thrownBy: 'service',
+  },
+  dip_rate_limited: {
+    reason: 'dip_rate_limited',
+    code: Code.ServiceUnavailable,
+    when: 'DIP or the request queue is rate limited.',
+    recovery: 'Retry the same tool after the indicated wait or when DIP is available.',
+    retryable: true,
+    thrownBy: 'service',
+  },
+  dip_unavailable: {
+    reason: 'dip_unavailable',
+    code: Code.ServiceUnavailable,
+    when: 'DIP could not respond within the request budget.',
+    recovery: 'Retry the same tool after the indicated wait or when DIP is available.',
+    retryable: true,
+    thrownBy: 'service',
+  },
+  dip_rejected_request: {
+    reason: 'dip_rejected_request',
+    code: Code.InvalidParams,
+    when: 'DIP rejected a supported filter.',
+    recovery:
+      'Check the filter with bundestag_list_reference and retry. Report a repeated rejection of a supported filter.',
+    thrownBy: 'service',
+  },
+  dip_invalid_response: {
+    reason: 'dip_invalid_response',
+    code: Code.SerializationError,
+    when: 'DIP returned malformed data or a different record than requested.',
+    recovery:
+      'Retry the same tool. Report a repeated invalid response with the tool name and record ID.',
+    thrownBy: 'service',
+  },
+} as const;
+
+/** Construct a service error with safe diagnostic fields and the tool's reason. */
+export function dipError(
+  reason: keyof typeof DIP_ERRORS,
+  message?: string,
+  data?: Record<string, unknown>,
+  code?: Code,
+) {
+  const entry = DIP_ERRORS[reason];
+  return new McpError(code ?? entry.code, message ?? entry.when, {
+    ...('retryable' in entry && { retryable: entry.retryable }),
+    ...data,
+    reason,
+  });
+}

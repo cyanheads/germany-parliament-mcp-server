@@ -1,0 +1,147 @@
+/**
+ * @fileoverview Parliamentary proceeding steps and their printed-source references.
+ * @module dip-records/position
+ */
+
+import { z } from '@cyanheads/mcp-ts-core';
+import {
+  citationSchema,
+  projectCitation,
+  rawCitationSchema,
+  sourceDocumentKindSchema,
+} from './citation.js';
+import {
+  identitySchema,
+  originatorSchema,
+  projectOriginator,
+  rawIdentitySchema,
+  rawOriginatorSchema,
+} from './record-fields.js';
+
+export const positionSchema = identitySchema
+  .extend({
+    proceedingId: z.string().describe('DIP ID of the parent proceeding.'),
+    name: z.string().describe('German DIP proceeding step name.'),
+    chamber: z.string().describe('DIP chamber code for the step.'),
+    date: z.string().describe('Proceeding step date.'),
+    updatedAt: z.string().describe('DIP record update timestamp.'),
+    milestone: z.boolean().optional().describe('DIP marks this step as a milestone.'),
+    continuation: z.boolean().optional().describe('DIP marks this step as a continuation.'),
+    supplement: z.boolean().optional().describe('DIP marks this step as a supplement.'),
+    originators: z.array(originatorSchema).optional().describe('Corporate originators.'),
+    referrals: z
+      .array(
+        z
+          .object({
+            committee: z.string().optional().describe('German committee name.'),
+            committeeCode: z.string().optional().describe('DIP committee abbreviation.'),
+            lead: z.boolean().optional().describe('Whether this committee leads the referral.'),
+            type: z.string().optional().describe('German referral type.'),
+          })
+          .describe('Referral of the proceeding to a parliamentary committee.'),
+      )
+      .optional()
+      .describe('Referrals to committees.'),
+    decisions: z
+      .array(
+        z
+          .object({
+            outcome: z.string().optional().describe('DIP decision wording.'),
+            page: z.string().optional().describe('Source printed page reference.'),
+            votingMethod: z.string().optional().describe('Source voting method.'),
+            voteNote: z.string().optional().describe('Source voting result note.'),
+            basis: z.string().optional().describe('Source basis for the decision.'),
+            documentNumber: z
+              .string()
+              .optional()
+              .describe('DIP document number associated with the decision.'),
+            requiredMajority: z.string().optional().describe('Source required majority.'),
+          })
+          .describe('Recorded parliamentary decision and available voting details.'),
+      )
+      .optional()
+      .describe('Recorded decisions.'),
+    documentCitation: citationSchema
+      .optional()
+      .describe('Source document citation and printed-page reference.'),
+  })
+  .describe('Chronological step in the proceeding.');
+
+export const rawPositionSchema = rawIdentitySchema.extend({
+  vorgang_id: z.string(),
+  vorgangsposition: z.string(),
+  zuordnung: z.string(),
+  datum: z.string(),
+  aktualisiert: z.string(),
+  gang: z.boolean().nullish(),
+  fortsetzung: z.boolean().nullish(),
+  nachtrag: z.boolean().nullish(),
+  urheber: z.array(rawOriginatorSchema).nullish(),
+  ueberweisung: z
+    .array(
+      z.object({
+        ausschuss: z.string().nullish(),
+        ausschuss_kuerzel: z.string().nullish(),
+        federfuehrung: z.boolean().nullish(),
+        ueberweisungsart: z.string().nullish(),
+      }),
+    )
+    .nullish(),
+  beschlussfassung: z
+    .array(
+      z.object({
+        beschlusstenor: z.string().nullish(),
+        seite: z.string().nullish(),
+        abstimmungsart: z.string().nullish(),
+        abstimm_ergebnis_bemerkung: z.string().nullish(),
+        grundlage: z.string().nullish(),
+        dokumentnummer: z.string().nullish(),
+        mehrheit: z.string().nullish(),
+      }),
+    )
+    .nullish(),
+  dokumentart: sourceDocumentKindSchema.nullish(),
+  fundstelle: rawCitationSchema.nullish(),
+});
+
+/** Projects a chronological step while preserving the cited publisher separately. */
+export function projectPosition(
+  raw: z.infer<typeof rawPositionSchema>,
+): z.infer<typeof positionSchema> {
+  return {
+    id: raw.id,
+    title: raw.titel,
+    proceedingId: raw.vorgang_id,
+    name: raw.vorgangsposition,
+    chamber: raw.zuordnung,
+    date: raw.datum,
+    updatedAt: raw.aktualisiert,
+    milestone: raw.gang ?? undefined,
+    continuation: raw.fortsetzung ?? undefined,
+    supplement: raw.nachtrag ?? undefined,
+    originators: raw.urheber?.map(projectOriginator),
+    referrals: raw.ueberweisung?.map((entry) => ({
+      committee: entry.ausschuss ?? undefined,
+      committeeCode: entry.ausschuss_kuerzel ?? undefined,
+      lead: entry.federfuehrung ?? undefined,
+      type: entry.ueberweisungsart ?? undefined,
+    })),
+    decisions: raw.beschlussfassung?.map((entry) => ({
+      outcome: entry.beschlusstenor ?? undefined,
+      page: entry.seite ?? undefined,
+      votingMethod: entry.abstimmungsart ?? undefined,
+      voteNote: entry.abstimm_ergebnis_bemerkung ?? undefined,
+      basis: entry.grundlage ?? undefined,
+      documentNumber: entry.dokumentnummer ?? undefined,
+      requiredMajority: entry.mehrheit ?? undefined,
+    })),
+    documentCitation: raw.fundstelle
+      ? projectCitation({
+          ...raw.fundstelle,
+          dokumentart: raw.fundstelle.dokumentart ?? raw.dokumentart,
+        })
+      : undefined,
+  };
+}
+
+export const positionProjection = rawPositionSchema.transform(projectPosition);

@@ -1,0 +1,99 @@
+/** tests/tools/list-reference.test.ts — static reference topics and their rendered records. */
+
+import { JsonRpcErrorCode as Code } from '@cyanheads/mcp-ts-core/errors';
+import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
+import { expect, it } from 'vitest';
+import { listReference } from '@/mcp-server/tools/definitions/list-reference.tool.js';
+import { text, useDip } from '../helpers/dip.js';
+
+const fetchDip = useDip();
+
+it('lists all terms in date order, including the open term', async () => {
+  const result = await runToolContract(listReference, { topic: 'terms' });
+  expect(result.isError).not.toBe(true);
+  const data = listReference.output.parse(result.structuredContent);
+  expect(data.terms?.map(({ term }) => term)).toEqual(Array.from({ length: 21 }, (_, i) => i + 1));
+  expect(data.terms?.at(-1)).toEqual({ term: 21, startDate: '2025-03-25' });
+  expect(data.terms?.find(({ term }) => term === 20)).toEqual({
+    term: 20,
+    startDate: '2021-10-26',
+    endDate: '2025-03-25',
+  });
+  for (const row of data.terms ?? []) {
+    expect(text(result)).toContain(
+      `- ${row.term}: ${row.startDate}${row.endDate ? ` to ${row.endDate}` : ''}`,
+    );
+  }
+  expect(text(result)).toContain(data.referenceUrl);
+  expect(fetchDip).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['proceedingTypes', 'proceedingType', 'Gesetzgebung', 'Legislation'],
+  ['consultationStatuses', 'consultationStatus', 'Beantwortet', 'Answered'],
+  ['subjectAreas', 'subjectArea', 'Recht', 'Law'],
+  ['documentTypes', 'documentType', 'Kleine Anfrage', 'Minor interpellation'],
+  ['activityTypes', 'activityType', 'Rede', 'Speech'],
+  ['personRoles', 'role', 'MdB', 'Member of the Bundestag'],
+] as const)(
+  'presents %s as a non-exhaustive vocabulary',
+  async (topic, filter, value, englishGloss) => {
+    const result = await runToolContract(listReference, { topic });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      topic,
+      filter,
+      examples: expect.arrayContaining([{ value, englishGloss }]),
+    });
+    expect(text(result)).toContain('non-exhaustive');
+    expect(text(result)).toContain(`Filter: ${filter}`);
+    expect(text(result)).toContain(`${value}: ${englishGloss}`);
+    expect(fetchDip).not.toHaveBeenCalled();
+  },
+);
+
+it('provides canonical number examples and reusable attribution', async () => {
+  const identifiers = await runToolContract(listReference, { topic: 'identifiers' });
+  expect(identifiers.structuredContent).toMatchObject({
+    identifiers: expect.arrayContaining([
+      expect.objectContaining({ example: 'BR-Drs. zu905/26' }),
+      expect.objectContaining({ example: 'BR-PlPr. 1099' }),
+      expect.objectContaining({ example: 'BT-PlPr. 19/219' }),
+    ]),
+  });
+  expect(text(identifiers)).toContain('zu905/26');
+  expect(text(identifiers)).toContain('1099');
+  const attribution = await runToolContract(listReference, { topic: 'attribution' });
+  expect(attribution.structuredContent).toMatchObject({
+    source: 'Deutscher Bundestag/Bundesrat – DIP',
+    sourceUrl: 'https://dip.bundestag.de/',
+    referenceUrl: 'https://dip.bundestag.de/documents/nutzungsbedingungen_dip.pdf',
+    reuseGuidance: expect.arrayContaining([expect.stringContaining('commercial reuse')]),
+  });
+  expect(text(attribution)).toContain(
+    'https://dip.bundestag.de/documents/nutzungsbedingungen_dip.pdf',
+  );
+  expect(text(attribution)).toContain('free of charge');
+  expect(fetchDip).not.toHaveBeenCalled();
+});
+
+it('rejects an unknown topic in both response surfaces', async () => {
+  const result = await runToolContract(listReference, { topic: 'committees' as never });
+  expect(result).toMatchObject({
+    isError: true,
+    structuredContent: { error: { code: Code.InvalidParams } },
+  });
+  expect(text(result)).toContain('bundestag_list_reference');
+  expect(fetchDip).not.toHaveBeenCalled();
+});
+
+it('rejects unknown arguments in both response surfaces', async () => {
+  const args = { topic: 'terms', term: 21 } as const;
+  const result = await runToolContract(listReference, args);
+  expect(result).toMatchObject({
+    isError: true,
+    structuredContent: { error: { code: Code.InvalidParams } },
+  });
+  expect(text(result)).toContain('bundestag_list_reference');
+  expect(fetchDip).not.toHaveBeenCalled();
+});
