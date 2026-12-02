@@ -2,6 +2,8 @@
 
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
+import { createPacer, type Pacer } from '@cyanheads/mcp-ts-core/utils';
 import { readResponseBytes } from '../read-response-bytes.js';
 import type { ParserRequest } from './pdf-parser-worker.js';
 
@@ -56,9 +58,65 @@ function officialPdf(value: string) {
 }
 
 const maxPdfBytes = 16 * 1024 * 1024;
-const maxConcurrentReads = 2;
 const deadlineMs = 15_000;
-let activeReads = 0;
+const cacheTtlMs = 5 * 60_000;
+const maxCachedRanges = 32;
+const maxCachedBytes = 8 * 1024 * 1024;
+type AvailablePages = Extract<PrintedPagesResult, { status: 'available' }>;
+const cache = new Map<
+  string,
+  { pages: AvailablePages['pages']; expiresAt: number; sizeBytes: number }
+>();
+let cachedBytes = 0;
+let pacer: Pacer | undefined;
+
+/** Clear retained text and cancel queued PDF work during application teardown. */
+export function disposePrintedPages(): void {
+  pacer?.dispose();
+  pacer = undefined;
+  cache.clear();
+  cachedBytes = 0;
+}
+
+function evict(key: string, sizeBytes: number) {
+  cache.delete(key);
+  cachedBytes -= sizeBytes;
+}
+
+function cachedPages(key: string): AvailablePages | undefined {
+  const entry = cache.get(key);
+  if (!entry) return;
+  if (entry.expiresAt <= performance.now()) {
+    evict(key, entry.sizeBytes);
+    return;
+  }
+  cache.delete(key);
+  cache.set(key, entry);
+  return { status: 'available', pages: entry.pages.map((page) => ({ ...page })) };
+}
+
+function rememberPages(key: string, pages: AvailablePages['pages']) {
+  // Charge two bytes per UTF-16 code unit and allowance for each page record.
+  const sizeBytes = pages.reduce(
+    (bytes, page) => bytes + page.text.length * 2 + 64,
+    key.length * 2,
+  );
+  if (sizeBytes > maxCachedBytes) return;
+  const now = performance.now();
+  for (const [storedKey, entry] of cache) {
+    if (storedKey === key || entry.expiresAt <= now) evict(storedKey, entry.sizeBytes);
+  }
+  for (const [storedKey, entry] of cache) {
+    if (cache.size < maxCachedRanges && cachedBytes + sizeBytes <= maxCachedBytes) break;
+    evict(storedKey, entry.sizeBytes);
+  }
+  cache.set(key, {
+    pages: pages.map((page) => ({ ...page })),
+    expiresAt: now + cacheTtlMs,
+    sizeBytes,
+  });
+  cachedBytes += sizeBytes;
+}
 
 class PdfTooLarge extends Error {}
 
@@ -99,28 +157,12 @@ function runParser(request: ParserRequest, signal: AbortSignal): Promise<Printed
   });
 }
 
-/** Resolve every requested printed page before returning text. */
-export async function readPrintedPages(
-  pdfUrl: string,
+async function extractPages(
+  document: NonNullable<ReturnType<typeof officialPdf>>,
   first: number,
   last: number,
-  signal: AbortSignal,
+  deadline: AbortSignal,
 ): Promise<PrintedPagesResult> {
-  signal.throwIfAborted();
-  const document = officialPdf(pdfUrl);
-  if (!document) return { status: 'unavailable', reason: 'unsupported_pdf_url' };
-  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || first < 1 || last < first) {
-    return { status: 'unavailable', reason: 'printed_pages_unmapped' };
-  }
-  if (activeReads >= maxConcurrentReads) return { status: 'unavailable', reason: 'pdf_busy' };
-
-  activeReads++;
-  const timer = new AbortController();
-  const timeout = setTimeout(
-    () => timer.abort(new DOMException('PDF deadline elapsed', 'TimeoutError')),
-    deadlineMs,
-  );
-  const deadline = AbortSignal.any([signal, timer.signal]);
   try {
     const response = await fetch(document.url, {
       headers: { Accept: 'application/pdf' },
@@ -150,12 +192,67 @@ export async function readPrintedPages(
     deadline.throwIfAborted();
     return result;
   } catch (error) {
-    signal.throwIfAborted();
-    if (timer.signal.aborted) return { status: 'unavailable', reason: 'pdf_timed_out' };
+    deadline.throwIfAborted();
     if (error instanceof PdfTooLarge) return { status: 'unavailable', reason: 'pdf_too_large' };
     return { status: 'unavailable', reason: 'pdf_unavailable' };
+  }
+}
+
+/** Resolve every requested printed page before returning text. */
+export async function readPrintedPages(
+  pdfUrl: string,
+  first: number,
+  last: number,
+  signal: AbortSignal,
+): Promise<PrintedPagesResult> {
+  signal.throwIfAborted();
+  const document = officialPdf(pdfUrl);
+  if (!document) return { status: 'unavailable', reason: 'unsupported_pdf_url' };
+  if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || first < 1 || last < first) {
+    return { status: 'unavailable', reason: 'printed_pages_unmapped' };
+  }
+  const key = `${document.url}#${first}-${last}`;
+  const hit = cachedPages(key);
+  if (hit) return hit;
+
+  pacer ??= createPacer({ name: 'bundestag-pdf', maxConcurrent: 2, maxQueueDepth: 4 });
+  const queue = pacer;
+  const timer = new AbortController();
+  const expiresAt = performance.now() + deadlineMs;
+  const expire = () => timer.abort(new DOMException('PDF deadline elapsed', 'TimeoutError'));
+  const timeout = setTimeout(expire, deadlineMs);
+  const deadline = AbortSignal.any([signal, timer.signal]);
+  let started = false;
+  try {
+    return await queue.run(
+      async (requestSignal) => {
+        if (performance.now() >= expiresAt) expire();
+        requestSignal.throwIfAborted();
+        started = true;
+        const queuedHit = cachedPages(key);
+        if (queuedHit) return queuedHit;
+        const result = await extractPages(document, first, last, requestSignal);
+        if (performance.now() >= expiresAt) expire();
+        requestSignal.throwIfAborted();
+        if (result.status === 'available' && queue === pacer) rememberPages(key, result.pages);
+        return result;
+      },
+      { signal: deadline },
+    );
+  } catch (error) {
+    signal.throwIfAborted();
+    if (timer.signal.aborted) {
+      return { status: 'unavailable', reason: started ? 'pdf_timed_out' : 'pdf_busy' };
+    }
+    if (
+      error instanceof McpError &&
+      error.code === JsonRpcErrorCode.RateLimited &&
+      error.data?.reason === 'pacer_shed'
+    ) {
+      return { status: 'unavailable', reason: 'pdf_busy' };
+    }
+    throw error;
   } finally {
     clearTimeout(timeout);
-    activeReads--;
   }
 }

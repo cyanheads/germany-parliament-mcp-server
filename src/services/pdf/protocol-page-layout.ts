@@ -8,11 +8,11 @@ export type PdfDocument = Awaited<
 
 type Fragment = { text: string; x: number; y: number; right: number };
 type Line = { y: number; fragments: Fragment[] };
-type PageLayout = { width: number; height: number; fragments: Fragment[] };
+export type PageLayout = { width: number; height: number; fragments: Fragment[] };
 
 function lines(fragments: Fragment[]): Line[] {
   const result: Line[] = [];
-  for (const fragment of [...fragments].sort((a, b) => a.y - b.y || a.x - b.x)) {
+  for (const fragment of fragments.toSorted((a, b) => a.y - b.y || a.x - b.x)) {
     const previous = result.at(-1);
     if (previous && fragment.y - previous.y <= 2) previous.fragments.push(fragment);
     else result.push({ y: fragment.y, fragments: [fragment] });

@@ -1,7 +1,7 @@
 /** src/services/pdf/pdf-parser-worker.ts — Isolate official PDF decoding in a disposable process. */
 
 import { getResolvedPDFJS } from 'unpdf';
-import type { PdfDocument } from './protocol-page-layout.js';
+import type { PageLayout, PdfDocument } from './protocol-page-layout.js';
 import type { PrintedPagesResult } from './read-printed-pages.js';
 
 // Source runs load TypeScript directly. Packages ship the compiled sibling JavaScript.
@@ -22,10 +22,7 @@ export type ParserRequest = {
 
 async function extract(
   pdf: PdfDocument,
-  first: number,
-  last: number,
-  heading: RegExp,
-  columns: boolean,
+  { first, last, heading, columns }: Omit<ParserRequest, 'data'>,
 ): Promise<PrintedPagesResult> {
   if (last - first >= pdf.numPages) {
     return { status: 'unavailable', reason: 'printed_pages_unmapped' };
@@ -62,28 +59,27 @@ async function extract(
     }
   }
 
-  const headings = new Map<number, number | undefined>();
-  const layouts = new Map<number, Awaited<ReturnType<typeof readPageLayout>>>();
+  const headings = new Map<number, { physicalPage: number; layout: PageLayout } | undefined>();
   if (mapped.size < last - first + 1) {
     for (let physical = 1; physical <= pdf.numPages; physical++) {
       const layout = await readPageLayout(pdf, physical);
       const printed = printedHeading(layout, heading, columns);
       if (printed === undefined || printed < first || printed > last || mapped.has(printed))
         continue;
-      headings.set(printed, headings.has(printed) ? undefined : physical);
-      layouts.set(physical, layout);
+      headings.set(printed, headings.has(printed) ? undefined : { physicalPage: physical, layout });
     }
   }
 
   const pages: Extract<PrintedPagesResult, { status: 'available' }>['pages'] = [];
   let previous = 0;
   for (let printedPage = first; printedPage <= last; printedPage++) {
-    const physicalPage = mapped.get(printedPage) ?? headings.get(printedPage);
+    const fallback = headings.get(printedPage);
+    const physicalPage = mapped.get(printedPage) ?? fallback?.physicalPage;
     if (physicalPage === undefined || physicalPage <= previous || physicalPage > pdf.numPages) {
       return { status: 'unavailable', reason: 'printed_pages_unmapped' };
     }
-    const layout = layouts.get(physicalPage) ?? (await readPageLayout(pdf, physicalPage));
-    const visibleHeading = printedHeading(layout, heading, columns);
+    const layout = fallback?.layout ?? (await readPageLayout(pdf, physicalPage));
+    const visibleHeading = fallback ? printedPage : printedHeading(layout, heading, columns);
     if (visibleHeading !== undefined && visibleHeading !== printedPage) {
       return { status: 'unavailable', reason: 'printed_pages_unmapped' };
     }
@@ -97,17 +93,11 @@ async function extract(
   return { status: 'available', pages };
 }
 
-async function parse({
-  data,
-  first,
-  last,
-  heading,
-  columns,
-}: ParserRequest): Promise<PrintedPagesResult> {
+async function parse({ data, ...selection }: ParserRequest): Promise<PrintedPagesResult> {
   const pdfjs = await getResolvedPDFJS();
   const task = pdfjs.getDocument({ data, verbosity: 0, useWasm: false });
   try {
-    return await extract(await task.promise, first, last, heading, columns);
+    return await extract(await task.promise, selection);
   } finally {
     await task.destroy();
   }

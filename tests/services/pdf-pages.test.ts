@@ -1,11 +1,12 @@
 /** Checks printed-page mapping and extraction against synthetic official-style PDFs. */
 
-import { expect, it, vi } from 'vitest';
-import { readPrintedPages } from '@/services/pdf/read-printed-pages.js';
+import { afterEach, expect, it, vi } from 'vitest';
+import { disposePrintedPages, readPrintedPages } from '@/services/pdf/read-printed-pages.js';
 import { useDip } from '../helpers/dip.js';
 import { pdfResponse, syntheticPdf } from '../helpers/synthetic-pdf.js';
 
 const fetchPdf = useDip();
+afterEach(disposePrintedPages);
 const btUrl = 'https://dserver.bundestag.de/btp/20/20208.pdf';
 const brUrl = 'https://dserver.bundestag.de/brp/1050.pdf';
 const pdfByteLimit = 16 * 1024 * 1024;
@@ -39,25 +40,60 @@ it('stops streaming when the actual body crosses the limit despite a small heade
   expect(cancel).toHaveBeenCalledOnce();
 }, 1000);
 
-it('bounds process-wide admission before downloading and releases cancelled requests', async () => {
-  const controllers = Array.from({ length: 2 }, () => new AbortController());
+it('bounds the queue, removes cancelled waiters and dispatches the remaining reads in order', async () => {
+  const controllers = Array.from({ length: 7 }, () => new AbortController());
+  const pending = controllers.map(() => Promise.withResolvers<Response>());
+  const urls = controllers.map(
+    (_, index) => `https://dserver.bundestag.de/btp/20/2020${index}.pdf`,
+  );
   fetchPdf.mockImplementation(async (_url, request) => {
     const signal = request?.signal;
-    return new Promise((_resolve, reject) => {
+    const response = pending[urls.indexOf(String(_url))]!;
+    return new Promise((resolve, reject) => {
       signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+      response.promise.then(resolve, reject);
     });
   });
-  const reads = controllers.map(({ signal }) => readPrintedPages(btUrl, 1, 1, signal));
+  const reads = controllers
+    .slice(0, 6)
+    .map(({ signal }, index) => readPrintedPages(urls[index]!, 1, 1, signal));
   try {
-    await expect(read(btUrl, 1)).resolves.toEqual({ status: 'unavailable', reason: 'pdf_busy' });
+    await expect(read(urls[6]!, 1)).resolves.toEqual({ status: 'unavailable', reason: 'pdf_busy' });
     expect(fetchPdf).toHaveBeenCalledTimes(2);
+    controllers[2]?.abort();
+    await expect(reads[2]).rejects.toMatchObject({ name: 'AbortError' });
+    const replacement = readPrintedPages(urls[6]!, 1, 1, controllers[6]!.signal);
+    reads.push(replacement);
+    for (const index of [0, 1, 3, 4, 5, 6]) {
+      pending[index]?.resolve(new Response(null, { status: 404 }));
+      await expect(reads[index === 6 ? reads.length - 1 : index]).resolves.toMatchObject({
+        reason: 'pdf_unavailable',
+      });
+    }
+    expect(fetchPdf.mock.calls.map(([url]) => String(url))).toEqual(
+      urls.filter((_, index) => index !== 2),
+    );
   } finally {
     for (const controller of controllers) controller.abort();
     await Promise.allSettled(reads);
   }
-  fetchPdf.mockResolvedValueOnce(new Response(null, { status: 404 }));
-  await expect(read(btUrl, 1)).resolves.toMatchObject({ reason: 'pdf_unavailable' });
 }, 1000);
+
+it('reuses a successful range across PDF fragments and keeps cached pages isolated from mutations', async () => {
+  const url = 'https://dserver.bundestag.de/btp/20/20212.pdf';
+  const response = () =>
+    pdfResponse(syntheticPdf([['First'], ['Second']], { labels: { index: 0, firstPrinted: 1 } }));
+  fetchPdf.mockImplementation(async () => response());
+  const first = await read(`${url}#page=1`, 1, 2);
+  expect(first).toMatchObject({ status: 'available' });
+  if (first.status === 'available') first.pages.splice(0, 1);
+  await expect(read(`${url}#page=2`, 1, 2)).resolves.toMatchObject({
+    pages: [{ text: 'First' }, { text: 'Second' }],
+  });
+  expect(fetchPdf).toHaveBeenCalledTimes(1);
+  await expect(read(url, 2)).resolves.toMatchObject({ pages: [{ text: 'Second' }] });
+  expect(fetchPdf).toHaveBeenCalledTimes(2);
+});
 
 function read(url: string, first: number, last = first) {
   return readPrintedPages(url, first, last, new AbortController().signal);
