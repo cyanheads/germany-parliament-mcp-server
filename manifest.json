@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "germany-parliament-mcp-server",
   "version": "0.1.1",
-  "description": "Track German parliamentary proceedings, read printed papers and plenary protocols, and find parliamentary activities and persons via MCP. STDIO or Streamable HTTP.",
+  "description": "Track German Bundestag and Bundesrat proceedings, read printed papers and plenary protocols, and find people and their speeches, questions, and other parliamentary activities via MCP. STDIO or Streamable HTTP.",
   "author": { "name": "cyanheads" },
   "repository": {
     "type": "git",
@@ -33,7 +33,7 @@
     "bundestag_api_key": {
       "type": "string",
       "title": "Bundestag API key",
-      "description": "API key for the Bundestag DIP API.",
+      "description": "DIP API key. The DIP API help page (https://dip.bundestag.de/%C3%BCber-dip/hilfe/api) publishes a current public key; DIP also issues personal keys on request.",
       "sensitive": true,
       "required": true
     }

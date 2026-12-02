@@ -1,21 +1,21 @@
 {
   "name": "germany-parliament-mcp-server",
   "version": "0.1.1",
-  "description": "Track German parliamentary proceedings, read printed papers and plenary protocols, and find parliamentary activities and persons via MCP. STDIO or Streamable HTTP.",
+  "description": "Track German Bundestag and Bundesrat proceedings, read printed papers and plenary protocols, and find people and their speeches, questions, and other parliamentary activities via MCP. STDIO or Streamable HTTP.",
   "author": {
-    "name": "Casey Hand",
+    "name": "cyanheads",
     "email": "casey@caseyjhand.com",
-    "url": "https://caseyjhand.com"
+    "url": "https://github.com/cyanheads"
   },
   "homepage": "https://github.com/cyanheads/germany-parliament-mcp-server#readme",
   "repository": "https://github.com/cyanheads/germany-parliament-mcp-server",
   "license": "Apache-2.0",
-  "keywords": ["mcp", "mcp-server", "model-context-protocol", "ai-agents", "ai-tools", "typescript", "cyanheads", "bundestag", "bundesrat", "parliament", "germany", "dip"],
+  "keywords": ["mcp", "mcp-server", "model-context-protocol", "ai-agents", "ai-tools", "typescript", "bun", "stdio", "streamable-http", "cyanheads", "germany", "bundestag", "bundesrat", "parliament", "legislation", "dip", "open-data"],
   "mcpServers": "./.codex-plugin/mcp.json",
   "interface": {
     "displayName": "germany-parliament-mcp-server",
-    "shortDescription": "Track German parliamentary proceedings, papers, protocols, activities, and people.",
-    "longDescription": "Follow legislation and other business through Germany's Bundestag and Bundesrat. Find a proceeding in DIP, trace its steps, and read the cited printed pages from the official PDF or retrieve whole-document DIP text. Find parliamentarians by name, then look up their speeches, questions, and other activities. Results carry official citations where available. Requires BUNDESTAG_API_KEY, available from the DIP API help page.",
+    "shortDescription": "Track German Bundestag and Bundesrat proceedings, read printed papers and plenary protocols, and find people and their speeches, questions, and other parliamentary activities via MCP. STDIO or Streamable HTTP.",
+    "longDescription": "Follow bills and other business through Germany's Bundestag and Bundesrat in DIP, their joint documentation system. Find a proceeding, trace its steps, and read the printed pages a step cites from the official PDF, or a paper's or protocol's whole text from DIP. Find people by name, then look up their speeches, questions, and other activities. Results carry official citations such as BT-Drs. 21/3794. Requires BUNDESTAG_API_KEY from the DIP API help page.",
     "developerName": "cyanheads",
     "category": "research",
     "capabilities": ["Read"],

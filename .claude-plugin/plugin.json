@@ -2,21 +2,21 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "germany-parliament-mcp-server",
   "version": "0.1.1",
-  "description": "Track German parliamentary proceedings, read printed papers and plenary protocols, and find parliamentary activities and persons via MCP. STDIO or Streamable HTTP.",
+  "description": "Track German Bundestag and Bundesrat proceedings, read printed papers and plenary protocols, and find people and their speeches, questions, and other parliamentary activities via MCP. STDIO or Streamable HTTP.",
   "author": {
-    "name": "Casey Hand",
+    "name": "cyanheads",
     "email": "casey@caseyjhand.com",
-    "url": "https://caseyjhand.com"
+    "url": "https://github.com/cyanheads"
   },
   "homepage": "https://github.com/cyanheads/germany-parliament-mcp-server#readme",
   "repository": "https://github.com/cyanheads/germany-parliament-mcp-server",
   "license": "Apache-2.0",
-  "keywords": ["mcp", "mcp-server", "model-context-protocol", "ai-agents", "ai-tools", "typescript", "cyanheads", "bundestag", "bundesrat", "parliament", "germany", "dip"],
+  "keywords": ["mcp", "mcp-server", "model-context-protocol", "ai-agents", "ai-tools", "typescript", "bun", "stdio", "streamable-http", "cyanheads", "germany", "bundestag", "bundesrat", "parliament", "legislation", "dip", "open-data"],
   "userConfig": {
     "bundestag_api_key": {
       "type": "string",
       "title": "Bundestag API key",
-      "description": "API key for the Bundestag DIP API.",
+      "description": "DIP API key. The DIP API help page (https://dip.bundestag.de/%C3%BCber-dip/hilfe/api) publishes a current public key; DIP also issues personal keys on request.",
       "sensitive": true,
       "required": true
     }

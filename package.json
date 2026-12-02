@@ -2,7 +2,7 @@
   "name": "@cyanheads/germany-parliament-mcp-server",
   "version": "0.1.1",
   "mcpName": "io.github.cyanheads/germany-parliament-mcp-server",
-  "description": "Track German parliamentary proceedings, read printed papers and plenary protocols, and find parliamentary activities and persons via MCP. STDIO or Streamable HTTP.",
+  "description": "Track German Bundestag and Bundesrat proceedings, read printed papers and plenary protocols, and find people and their speeches, questions, and other parliamentary activities via MCP. STDIO or Streamable HTTP.",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -52,12 +52,17 @@
     "ai-agents",
     "ai-tools",
     "typescript",
+    "bun",
+    "stdio",
+    "streamable-http",
     "cyanheads",
+    "germany",
     "bundestag",
     "bundesrat",
     "parliament",
-    "germany",
-    "dip"
+    "legislation",
+    "dip",
+    "open-data"
   ],
   "author": "Casey Hand <casey@caseyjhand.com> (https://caseyjhand.com)",
   "repository": {
