@@ -1,7 +1,7 @@
 {
   "manifest_version": "0.3",
   "name": "germany-parliament-mcp-server",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Track German parliamentary proceedings, read printed papers and plenary protocols, and find parliamentary activities and persons via MCP. STDIO or Streamable HTTP.",
   "author": { "name": "cyanheads" },
   "repository": {
