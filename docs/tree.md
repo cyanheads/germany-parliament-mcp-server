@@ -1,6 +1,6 @@
 # germany-parliament-mcp-server - Directory Structure
 
-Generated on: 2026-12-02 06:43:09
+Generated on: 2026-12-02 11:39:15
 
 ```text
 germany-parliament-mcp-server/
@@ -25,6 +25,7 @@ germany-parliament-mcp-server/
 │   └── settings.json
 ├── changelog/
 │   ├── 0.1.x/
+│   ├── 0.2.x/
 │   └── template.md
 ├── docs/
 │   └── design.md
@@ -135,6 +136,9 @@ germany-parliament-mcp-server/
 │   ├── prune-musl-packages.ts
 │   ├── release-github.ts
 │   └── tree.ts
+├── skills/
+│   └── germany-parliament-guide/
+│       └── SKILL.md
 ├── src/
 │   ├── config/
 │   │   └── server-config.ts
@@ -147,10 +151,6 @@ germany-parliament-mcp-server/
 │   │   ├── proceeding.ts
 │   │   └── record-fields.ts
 │   ├── mcp-server/
-│   │   ├── prompts/
-│   │   │   └── definitions/
-│   │   ├── resources/
-│   │   │   └── definitions/
 │   │   └── tools/
 │   │       ├── definitions/
 │   │       │   ├── get-document.tool.ts
@@ -180,20 +180,18 @@ germany-parliament-mcp-server/
 │   │   └── read-response-bytes.ts
 │   └── index.ts
 ├── tests/
-│   ├── fuzz/
 │   ├── helpers/
 │   │   ├── dip.ts
 │   │   └── synthetic-pdf.ts
 │   ├── integration/
 │   │   └── pdf-worker-packaging.test.ts
-│   ├── prompts/
-│   ├── resources/
 │   ├── services/
 │   │   ├── dip-service.test.ts
 │   │   ├── pdf-pages.test.ts
 │   │   └── pdf-worker.test.ts
-│   ├── smoke/
 │   └── tools/
+│       ├── dip-research.test.ts
+│       ├── document-selectors.test.ts
 │       ├── list-reference.test.ts
 │       ├── read-documents.test.ts
 │       ├── read-proceedings.test.ts
