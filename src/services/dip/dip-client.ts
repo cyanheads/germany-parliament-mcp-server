@@ -3,9 +3,11 @@
 import { z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode as Code, McpError } from '@cyanheads/mcp-ts-core/errors';
 import { createPacer, withRetry } from '@cyanheads/mcp-ts-core/utils';
+import { readResponseBytes } from '../read-response-bytes.js';
 import { dipError } from './dip-contract.js';
 
 const origin = 'https://search.dip.bundestag.de/api/v1/';
+const maxJsonBytes = 8 * 1024 * 1024;
 let processPacer: ReturnType<typeof createPacer> | undefined;
 
 export type DipListRoute =
@@ -74,7 +76,7 @@ export function createDipClient(apiKey: string) {
         ({ signal }) =>
           pacer.run(
             async () => {
-              let body: string;
+              let body: Uint8Array;
               const attemptSignal = AbortSignal.any([operationSignal, AbortSignal.timeout(5_000)]);
               try {
                 const response = await fetch(url, {
@@ -120,14 +122,18 @@ export function createDipClient(apiKey: string) {
                       : Code.SerializationError,
                   );
                 }
-                body = await response.text();
+                body = await readResponseBytes(response, maxJsonBytes, () =>
+                  dipError('dip_invalid_response', 'The DIP JSON response exceeded 8 MiB.', {
+                    route,
+                  }),
+                );
               } catch (error) {
                 operationSignal.throwIfAborted();
                 if (error instanceof McpError) throw error;
                 throw dipError('dip_unavailable', 'DIP could not complete the request.', { route });
               }
               try {
-                const value: unknown = JSON.parse(body);
+                const value: unknown = JSON.parse(new TextDecoder().decode(body));
                 return value;
               } catch {
                 throw dipError('dip_invalid_response', 'DIP did not return valid JSON.', { route });

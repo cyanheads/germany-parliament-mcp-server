@@ -11,7 +11,7 @@
   "homepage": "https://github.com/cyanheads/germany-parliament-mcp-server#readme",
   "repository": "https://github.com/cyanheads/germany-parliament-mcp-server",
   "license": "Apache-2.0",
-  "keywords": ["mcp", "mcp-server", "model-context-protocol", "bundestag", "parliament", "germany", "dip"],
+  "keywords": ["mcp", "mcp-server", "model-context-protocol", "ai-agents", "ai-tools", "typescript", "cyanheads", "bundestag", "bundesrat", "parliament", "germany", "dip"],
   "userConfig": {
     "bundestag_api_key": {
       "type": "string",

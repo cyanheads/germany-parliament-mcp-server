@@ -15,7 +15,12 @@
     "mcp",
     "mcp-server",
     "model-context-protocol",
+    "ai-agents",
+    "ai-tools",
+    "typescript",
+    "cyanheads",
     "bundestag",
+    "bundesrat",
     "parliament",
     "germany",
     "dip"

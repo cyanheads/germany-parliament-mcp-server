@@ -37,9 +37,16 @@ export const DIP_ERRORS = {
   invalid_cursor: {
     reason: 'invalid_cursor',
     code: Code.InvalidParams,
-    when: 'The continuation is missing, expired, or bound to a different query or caller.',
+    when: 'The continuation is unavailable on this instance, expired, evicted, or bound to a different query or caller.',
     recovery:
       'Restart the same tool without its cursor, then continue with the new cursor and the same filters.',
+    thrownBy: 'service',
+  },
+  continuation_too_large: {
+    reason: 'continuation_too_large',
+    code: Code.ServiceUnavailable,
+    when: 'The DIP continuation exceeded the saved state limit.',
+    recovery: 'Refine the search, or query individual records by DIP ID.',
     thrownBy: 'service',
   },
   invalid_reference: {
@@ -55,6 +62,14 @@ export const DIP_ERRORS = {
     when: 'Multiple DIP documents match the supplied number and chamber.',
     recovery:
       'Call bundestag_search_documents with kind, chamber, number and term, then retry bundestag_get_document with the matching document ID.',
+  },
+  document_lookup_incomplete: {
+    reason: 'document_lookup_incomplete',
+    code: Code.ServiceUnavailable,
+    when: 'The deadline elapsed before the document number could be resolved.',
+    recovery:
+      'Retry with a term, or call bundestag_search_documents and use the matching document ID.',
+    thrownBy: 'service',
   },
   position_document_mismatch: {
     reason: 'position_document_mismatch',
@@ -112,7 +127,7 @@ export const DIP_ERRORS = {
   dip_invalid_response: {
     reason: 'dip_invalid_response',
     code: Code.SerializationError,
-    when: 'DIP returned malformed data or a different record than requested.',
+    when: 'DIP returned malformed or oversized data, or a different record than requested.',
     recovery:
       'Retry the same tool. Report a repeated invalid response with the tool name and record ID.',
     thrownBy: 'service',

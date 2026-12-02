@@ -1,7 +1,7 @@
 /** Tests for document identity, citation, Unicode text and reverse traversal. */
 
 import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { getDocument } from '@/mcp-server/tools/definitions/get-document.tool.js';
 import {
   continuation,
@@ -305,6 +305,21 @@ it('returns the citation and an unavailable reason when the printed range cannot
   expect(fetchDip).toHaveBeenCalledTimes(2);
 });
 
+it('keeps the official citation and recovery when a PDF exceeds the download limit', async () => {
+  fetchDip
+    .mockResolvedValueOnce(Response.json(protocol))
+    .mockResolvedValueOnce(new Response(null, { headers: { 'Content-Length': '16777217' } }));
+  const result = await read({ kind: 'protocol', documentId: '202', startPage: 469 });
+  expectJsonParity(result);
+  expect(result.structuredContent).toMatchObject({
+    document: { citation: { pdfUrl: protocolPdfUrl } },
+    textStatus: 'unavailable',
+    textUnavailableReason: 'pdf_too_large',
+    guidance: 'Open the official PDF link. The PDF exceeds the 16 MiB download limit.',
+  });
+  expect(result.structuredContent).not.toHaveProperty('text');
+});
+
 it('keeps the official citation when no PDF page matches the requested number', async () => {
   fetchDip
     .mockResolvedValueOnce(Response.json(protocol))
@@ -363,8 +378,7 @@ it('rejects a text record with a conflicting number', async () => {
 it('reports ambiguity found across upstream pages', async () => {
   fetchDip
     .mockResolvedValueOnce(page([paper], 'next', 2))
-    .mockResolvedValueOnce(page([{ ...paper, id: '102', wahlperiode: 20 }], 'end', 2))
-    .mockResolvedValueOnce(page([], 'end', 2));
+    .mockResolvedValueOnce(page([paper, { ...paper, id: '102', wahlperiode: 20 }], 'end', 2));
   const result = await read({ kind: 'paper', documentNumber: '21/123', chamber: 'BT' });
   expectFailure(result, 'ambiguous_document', 'bundestag_search_documents');
   expect(result.structuredContent).toMatchObject({
@@ -378,6 +392,83 @@ it('reports ambiguity found across upstream pages', async () => {
     },
   });
   expect(fetchDip.mock.calls[1]?.[0].searchParams.get('cursor')).toBe('next');
+  expect(fetchDip).toHaveBeenCalledTimes(2);
+});
+
+it('resolves a unique document after an earlier candidate page and a repeated exact match', async () => {
+  fetchDip
+    .mockResolvedValueOnce(page([{ ...paper, dokumentnummer: '21/123-A' }], 'next', 2))
+    .mockResolvedValueOnce(page([paper], 'end', 2))
+    .mockResolvedValueOnce(page([paper], 'end', 2))
+    .mockResolvedValueOnce(Response.json({ ...paper, text: 'Antrag' }));
+  const result = await read({ kind: 'paper', documentNumber: '21/123', chamber: 'BT' });
+  expectJsonParity(result);
+  expect(result.structuredContent).toMatchObject({
+    found: true,
+    document: { id: '101' },
+    text: 'Antrag',
+  });
+  expect(fetchDip.mock.calls.map(([url]) => url.searchParams.get('cursor'))).toEqual([
+    null,
+    'next',
+    'end',
+    null,
+  ]);
+});
+
+it.each([false, true])(
+  'reports incomplete number resolution at the shared deadline (exact match seen: %s)',
+  async (foundCandidate) => {
+    const firstDeadline = new AbortController();
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    let first = true;
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      if (ms !== 24_000 || !first) return timeout(ms);
+      first = false;
+      return firstDeadline.signal;
+    });
+    let pages = 0;
+    fetchDip.mockImplementation(async () => {
+      pages++;
+      if (pages === 9) firstDeadline.abort(new DOMException('Deadline expired', 'TimeoutError'));
+      if (pages === 10) return page([], '9', 1);
+      return page(pages === 1 && foundCandidate ? [paper] : [], String(pages), 1);
+    });
+    try {
+      const result = await read({ kind: 'paper', documentNumber: '21/123', chamber: 'BT' });
+      expectFailure(result, 'document_lookup_incomplete', 'matching document ID');
+      expect(fetchDip).toHaveBeenCalledTimes(9);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
+  },
+);
+
+it('rejects an oversized DIP text response even with a short requested text window', async () => {
+  const body = new TextEncoder().encode(JSON.stringify({ ...paper, text: 'A'.repeat(8_388_608) }));
+  const cancel = vi.fn();
+  let sent = false;
+  const stream = new ReadableStream(
+    {
+      pull(controller) {
+        if (sent) controller.close();
+        else {
+          sent = true;
+          controller.enqueue(body);
+        }
+      },
+      cancel,
+    },
+    { highWaterMark: 0 },
+  );
+  fetchDip
+    .mockResolvedValueOnce(Response.json(paper))
+    .mockResolvedValueOnce(new Response(stream, { headers: { 'content-length': '1' } }));
+  const result = await read({ kind: 'paper', documentId: '101', limitChars: 1 });
+  expectFailure(result, 'dip_invalid_response', 'Report a repeated invalid response');
+  expect(text(result)).toContain('exceeded');
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(fetchDip).toHaveBeenCalledTimes(2);
 });
 
 it.each([{ id: '102' }, { herausgeber: 'BR' }, { dokumentart: 'Plenarprotokoll' }])(

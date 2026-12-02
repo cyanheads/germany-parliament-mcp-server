@@ -1,6 +1,6 @@
 /** Checks printed-page mapping and extraction against synthetic official-style PDFs. */
 
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { readPrintedPages } from '@/services/pdf/read-printed-pages.js';
 import { useDip } from '../helpers/dip.js';
 import { pdfResponse, syntheticPdf } from '../helpers/synthetic-pdf.js';
@@ -8,6 +8,56 @@ import { pdfResponse, syntheticPdf } from '../helpers/synthetic-pdf.js';
 const fetchPdf = useDip();
 const btUrl = 'https://dserver.bundestag.de/btp/20/20208.pdf';
 const brUrl = 'https://dserver.bundestag.de/brp/1050.pdf';
+const pdfByteLimit = 16 * 1024 * 1024;
+
+it('rejects a declared oversized PDF without waiting for its body', async () => {
+  const cancel = vi.fn();
+  fetchPdf.mockResolvedValueOnce(
+    new Response(new ReadableStream({ cancel }), {
+      headers: { 'Content-Length': String(pdfByteLimit + 1) },
+    }),
+  );
+  await expect(read(btUrl, 1)).resolves.toEqual({ status: 'unavailable', reason: 'pdf_too_large' });
+  expect(cancel).toHaveBeenCalledOnce();
+}, 1000);
+
+it('stops streaming when the actual body crosses the limit despite a small header', async () => {
+  const cancel = vi.fn();
+  fetchPdf.mockResolvedValueOnce(
+    new Response(
+      new ReadableStream({
+        start(stream) {
+          stream.enqueue(new Uint8Array(pdfByteLimit));
+          stream.enqueue(new Uint8Array(1));
+        },
+        cancel,
+      }),
+      { headers: { 'Content-Length': '5' } },
+    ),
+  );
+  await expect(read(btUrl, 1)).resolves.toEqual({ status: 'unavailable', reason: 'pdf_too_large' });
+  expect(cancel).toHaveBeenCalledOnce();
+}, 1000);
+
+it('bounds process-wide admission before downloading and releases cancelled requests', async () => {
+  const controllers = Array.from({ length: 2 }, () => new AbortController());
+  fetchPdf.mockImplementation(async (_url, request) => {
+    const signal = request?.signal;
+    return new Promise((_resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+  });
+  const reads = controllers.map(({ signal }) => readPrintedPages(btUrl, 1, 1, signal));
+  try {
+    await expect(read(btUrl, 1)).resolves.toEqual({ status: 'unavailable', reason: 'pdf_busy' });
+    expect(fetchPdf).toHaveBeenCalledTimes(2);
+  } finally {
+    for (const controller of controllers) controller.abort();
+    await Promise.allSettled(reads);
+  }
+  fetchPdf.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  await expect(read(btUrl, 1)).resolves.toMatchObject({ reason: 'pdf_unavailable' });
+}, 1000);
 
 function read(url: string, first: number, last = first) {
   return readPrintedPages(url, first, last, new AbortController().signal);

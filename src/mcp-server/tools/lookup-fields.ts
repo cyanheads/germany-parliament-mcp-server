@@ -106,6 +106,7 @@ export const creditShape = {
 
 export const listErrors = [
   DIP_ERRORS.invalid_cursor,
+  DIP_ERRORS.continuation_too_large,
   DIP_ERRORS.dip_unauthorized,
   DIP_ERRORS.dip_rate_limited,
   DIP_ERRORS.dip_unavailable,

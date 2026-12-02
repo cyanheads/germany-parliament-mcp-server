@@ -20,10 +20,10 @@ function lines(fragments: Fragment[]): Line[] {
   return result;
 }
 
-function lineText(line: Line): string {
+function lineText(fragments: Fragment[]): string {
   let text = '';
   let right = 0;
-  for (const fragment of line.fragments.sort((a, b) => a.x - b.x)) {
+  for (const fragment of fragments.toSorted((a, b) => a.x - b.x)) {
     if (text && fragment.x - right > 0.6 && !/\s$/.test(text) && !/^\s/.test(fragment.text)) {
       text += ' ';
     }
@@ -31,6 +31,13 @@ function lineText(line: Line): string {
     right = Math.max(right, fragment.right);
   }
   return text.trim();
+}
+
+function renderedLines(fragments: Fragment[]): string {
+  return lines(fragments)
+    .map((line) => lineText(line.fragments))
+    .filter(Boolean)
+    .join('\n');
 }
 
 /** Collect horizontal text fragments in display coordinates. */
@@ -60,7 +67,7 @@ export function printedHeading(
   const { width, height, fragments } = layout;
   for (const line of lines(fragments.filter((fragment) => fragment.y < height * 0.12))) {
     if (!columns) {
-      const match = heading.exec(lineText(line))?.groups;
+      const match = heading.exec(lineText(line.fragments))?.groups;
       const number = match?.page ?? match?.otherPage;
       if (number) return Number(number);
       continue;
@@ -68,7 +75,7 @@ export function printedHeading(
     const center = line.fragments.filter(
       (fragment) => fragment.x >= width * 0.18 && fragment.x < width * 0.82,
     );
-    if (!heading.test(lineText({ ...line, fragments: center }))) continue;
+    if (!heading.test(lineText(center))) continue;
     const numbers = line.fragments
       .filter((fragment) => fragment.right < width * 0.18 || fragment.x >= width * 0.82)
       .map((fragment) => /^[1-9]\d*\*?$/.exec(fragment.text.trim()))
@@ -81,14 +88,14 @@ export function printedHeading(
 
 /** Read the page top to bottom, completing each left column before the right column. */
 export function pageText(layout: PageLayout, columns: boolean): string {
-  if (!columns) return lines(layout.fragments).map(lineText).filter(Boolean).join('\n');
+  if (!columns) return renderedLines(layout.fragments);
   const middle = layout.width / 2;
   const output: string[] = [];
   let left: Fragment[] = [];
   let right: Fragment[] = [];
   const flushColumns = () => {
-    const leftText = lines(left).map(lineText).filter(Boolean).join('\n');
-    const rightText = lines(right).map(lineText).filter(Boolean).join('\n');
+    const leftText = renderedLines(left);
+    const rightText = renderedLines(right);
     if (leftText) output.push(leftText);
     if (rightText) output.push(rightText);
     left = [];
@@ -104,7 +111,7 @@ export function pageText(layout: PageLayout, columns: boolean): string {
     const centered = begins > middle - 85 && ends < middle + 85 && begins < middle && ends > middle;
     if (crossesCenter || centered) {
       flushColumns();
-      output.push(lineText(line));
+      output.push(lineText(line.fragments));
     } else {
       for (const fragment of line.fragments) {
         const marker = fragment.text.trim();

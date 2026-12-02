@@ -86,6 +86,26 @@ it('retries a failed response-body read and returns the next complete record', a
   expect(fetchDip).toHaveBeenCalledTimes(2);
 });
 
+it('accepts a complete UTF-8 response at the byte limit', async () => {
+  const data = { id: '11', titel: 'Antrag 🗳' };
+  const json = new TextEncoder().encode(JSON.stringify(data));
+  const emojiStart = json.indexOf(0xf0);
+  const padding = new Uint8Array(8_388_608 - json.byteLength).fill(0x20);
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(json.subarray(0, emojiStart + 1));
+      controller.enqueue(json.subarray(emojiStart + 1));
+      controller.enqueue(padding);
+      controller.close();
+    },
+  });
+  fetchDip.mockResolvedValueOnce(new Response(stream));
+  await expect(getDipService().get('vorgang', '11', record, createMockContext())).resolves.toEqual(
+    data,
+  );
+  expect(fetchDip).toHaveBeenCalledTimes(1);
+});
+
 it('applies the eight-request limit across concurrent service reads', async () => {
   const release = Promise.withResolvers<void>();
   const started = Promise.withResolvers<void>();

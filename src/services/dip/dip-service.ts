@@ -1,5 +1,6 @@
 /** src/services/dip/dip-service.ts — validated DIP lookups and resumable list traversal. */
 
+import { Buffer } from 'node:buffer';
 import { type Context, z } from '@cyanheads/mcp-ts-core';
 import { getServerConfig } from '../../config/server-config.js';
 import {
@@ -17,6 +18,7 @@ import { dipQuery, normalizeDipId } from './dip-query.js';
 const deadlineMs = 24_000;
 const checkpointTtlMs = 15 * 60_000;
 const maxCheckpoints = 256;
+const maxCheckpointBytes = 24 * 1024 * 1024;
 const maxPagesPerCall = 8;
 const joinQueryChars = 1_500;
 const joinRoutes = new Set<DipListRoute>(['drucksache', 'plenarprotokoll', 'aktivitaet']);
@@ -81,6 +83,7 @@ interface Checkpoint {
   binding: string;
   expiresAt: number;
   progress: Progress;
+  sizeBytes: number;
 }
 
 function newScan(): Scan {
@@ -136,6 +139,7 @@ function batchIds(
 class DipService {
   private readonly client: ReturnType<typeof createDipClient>;
   private readonly checkpoints = new Map<string, Checkpoint>();
+  private checkpointBytes = 0;
 
   constructor(apiKey: string) {
     this.client = createDipClient(apiKey);
@@ -151,6 +155,47 @@ class DipService {
     const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(deadlineMs)]);
     const record = await this.client.get(route, normalizeDipId(id), signal, ctx.signal);
     return record === undefined ? undefined : parseDip(schema, record, route);
+  }
+
+  /** Scan to completion or to the second distinct match, under one deadline. */
+  async findDistinctMatches<T extends { id: string }>(
+    options: Pick<ListOptions<T>, 'route' | 'schema' | 'filters'> & { match: (item: T) => boolean },
+    { signal: callerSignal }: Pick<Context, 'signal'>,
+  ): Promise<[] | [T] | [T, T]> {
+    const { route, schema, filters, match } = options;
+    const { params, callerFilters } = dipQuery(route, filters);
+    const deadline = performance.now() + deadlineMs;
+    const signal = AbortSignal.any([callerSignal, AbortSignal.timeout(deadlineMs)]);
+    let candidate: T | undefined;
+    let cursor: string | undefined;
+    try {
+      for (;;) {
+        signal.throwIfAborted();
+        const page = await this.client.page(
+          route,
+          params,
+          signal,
+          callerSignal,
+          cursor === undefined && callerFilters,
+        );
+        signal.throwIfAborted();
+        for (const raw of page.documents) {
+          const item = parseDip(schema, raw, route);
+          if (!match(item)) continue;
+          if (performance.now() >= deadline) throw dipError('document_lookup_incomplete');
+          if (candidate && candidate.id !== item.id) return [candidate, item];
+          candidate = item;
+        }
+        if (performance.now() >= deadline) throw dipError('document_lookup_incomplete');
+        if (page.cursor === cursor) return candidate ? [candidate] : [];
+        cursor = page.cursor;
+        params.set('cursor', cursor);
+      }
+    } catch (error) {
+      callerSignal.throwIfAborted();
+      if (signal.aborted) throw dipError('document_lookup_incomplete');
+      throw error;
+    }
   }
 
   /** Page DIP records, optionally applying a local predicate or traversing a proceeding's positions. */
@@ -310,13 +355,42 @@ class DipService {
   }
 
   private checkpoint(binding: string, progress: Progress): string {
+    const scans = [progress.scan, progress.join?.positions, progress.join?.batch?.scan];
+    for (const scan of scans) {
+      if (!scan || scan.index === 0) continue;
+      scan.rows = scan.rows.slice(scan.index);
+      scan.index = 0;
+    }
+    let sizeBytes: number;
+    try {
+      const state = JSON.stringify([binding, progress], (_key, value: unknown) =>
+        value instanceof Set ? [...value] : value,
+      );
+      sizeBytes = Buffer.byteLength(state);
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      throw dipError('continuation_too_large');
+    }
+    if (sizeBytes > maxCheckpointBytes) throw dipError('continuation_too_large');
     const now = Date.now();
     for (const [cursor, checkpoint] of this.checkpoints) {
-      if (checkpoint.expiresAt > now && this.checkpoints.size < maxCheckpoints) break;
+      if (
+        checkpoint.expiresAt > now &&
+        this.checkpoints.size < maxCheckpoints &&
+        this.checkpointBytes + sizeBytes <= maxCheckpointBytes
+      )
+        break;
       this.checkpoints.delete(cursor);
+      this.checkpointBytes -= checkpoint.sizeBytes;
     }
     const cursor = crypto.randomUUID();
-    this.checkpoints.set(cursor, { binding, progress, expiresAt: now + checkpointTtlMs });
+    this.checkpoints.set(cursor, {
+      binding,
+      sizeBytes,
+      progress,
+      expiresAt: now + checkpointTtlMs,
+    });
+    this.checkpointBytes += sizeBytes;
     return cursor;
   }
 }

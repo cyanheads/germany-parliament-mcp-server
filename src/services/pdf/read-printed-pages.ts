@@ -1,12 +1,9 @@
 /** src/services/pdf/read-printed-pages.ts — Read exact printed pages from official DIP PDFs. */
 
-import { getResolvedPDFJS } from 'unpdf';
-import {
-  type PdfDocument,
-  pageText,
-  printedHeading,
-  readPageLayout,
-} from './protocol-page-layout.js';
+import { fork } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { readResponseBytes } from '../read-response-bytes.js';
+import type { ParserRequest } from './pdf-parser-worker.js';
 
 export type PrintedPagesResult =
   | { status: 'available'; pages: { printedPage: number; physicalPage: number; text: string }[] }
@@ -15,6 +12,9 @@ export type PrintedPagesResult =
       reason:
         | 'unsupported_pdf_url'
         | 'pdf_unavailable'
+        | 'pdf_too_large'
+        | 'pdf_timed_out'
+        | 'pdf_busy'
         | 'printed_pages_unmapped'
         | 'pdf_text_unavailable';
     };
@@ -55,88 +55,51 @@ function officialPdf(value: string) {
   return { url, heading: bundestagHeading, columns: true };
 }
 
-async function extract(
-  pdf: PdfDocument,
-  first: number,
-  last: number,
-  heading: RegExp,
-  columns: boolean,
-  signal: AbortSignal,
-): Promise<PrintedPagesResult> {
-  if (last - first >= pdf.numPages) {
-    return { status: 'unavailable', reason: 'printed_pages_unmapped' };
-  }
-  const labels = await pdf.getPageLabels();
-  const physicalLabels = labels?.every((label, index) => label === String(index + 1));
-  const mapped = new Map<number, number>();
-  for (let printed = first; printed <= last; printed++) {
-    signal.throwIfAborted();
-    const destination = await pdf.getDestination(`P.${printed}`);
-    const reference: unknown = destination?.[0];
-    if (typeof reference === 'number' && Number.isInteger(reference)) {
-      mapped.set(printed, reference + 1);
-      continue;
-    }
-    if (
-      reference &&
-      typeof reference === 'object' &&
-      'num' in reference &&
-      'gen' in reference &&
-      typeof reference.num === 'number' &&
-      typeof reference.gen === 'number'
-    ) {
-      mapped.set(printed, (await pdf.getPageIndex({ num: reference.num, gen: reference.gen })) + 1);
-      continue;
-    }
-    const firstLabel = labels?.indexOf(String(printed)) ?? -1;
-    // Mixed label schemes can label unnumbered front matter by physical index.
-    if (
-      firstLabel >= 0 &&
-      (firstLabel + 1 !== printed || physicalLabels) &&
-      labels?.lastIndexOf(String(printed)) === firstLabel
-    ) {
-      mapped.set(printed, firstLabel + 1);
-    }
-  }
+const maxPdfBytes = 16 * 1024 * 1024;
+const maxConcurrentReads = 2;
+const deadlineMs = 15_000;
+let activeReads = 0;
 
-  const headings = new Map<number, number | undefined>();
-  const layouts = new Map<number, Awaited<ReturnType<typeof readPageLayout>>>();
-  if (mapped.size < last - first + 1) {
-    for (let physical = 1; physical <= pdf.numPages; physical++) {
-      signal.throwIfAborted();
-      const layout = await readPageLayout(pdf, physical);
-      const printed = printedHeading(layout, heading, columns);
-      if (printed === undefined || printed < first || printed > last || mapped.has(printed))
-        continue;
-      headings.set(printed, headings.has(printed) ? undefined : physical);
-      layouts.set(physical, layout);
-    }
-  }
+class PdfTooLarge extends Error {}
 
-  const pages: Extract<PrintedPagesResult, { status: 'available' }>['pages'] = [];
-  let previous = 0;
-  for (let printedPage = first; printedPage <= last; printedPage++) {
-    signal.throwIfAborted();
-    const physicalPage = mapped.get(printedPage) ?? headings.get(printedPage);
-    if (physicalPage === undefined || physicalPage <= previous || physicalPage > pdf.numPages) {
-      return { status: 'unavailable', reason: 'printed_pages_unmapped' };
-    }
-    const layout = layouts.get(physicalPage) ?? (await readPageLayout(pdf, physicalPage));
-    const visibleHeading = printedHeading(layout, heading, columns);
-    if (visibleHeading !== undefined && visibleHeading !== printedPage) {
-      return { status: 'unavailable', reason: 'printed_pages_unmapped' };
-    }
-    const text = pageText(layout, columns);
-    if (!text || (visibleHeading !== undefined && !text.includes('\n'))) {
-      return { status: 'unavailable', reason: 'pdf_text_unavailable' };
-    }
-    pages.push({ printedPage, physicalPage, text });
-    previous = physicalPage;
-  }
-  return { status: 'available', pages };
+const parserPath = fileURLToPath(
+  new URL(
+    import.meta.url.endsWith('.ts') ? './pdf-parser-worker.ts' : './pdf-parser-worker.js',
+    import.meta.url,
+  ),
+);
+
+function runParser(request: ParserRequest, signal: AbortSignal): Promise<PrintedPagesResult> {
+  return new Promise((resolve) => {
+    const child = fork(parserPath, [], {
+      env: {},
+      execArgv: process.versions.bun ? ['--no-env-file'] : [],
+      serialization: 'advanced',
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    });
+    let result: PrintedPagesResult = { status: 'unavailable', reason: 'pdf_text_unavailable' };
+    let terminating = false;
+    const kill = () => {
+      if (terminating) return;
+      terminating = true;
+      child.kill('SIGKILL');
+    };
+    child.once('message', (message: PrintedPagesResult) => {
+      result = message;
+    });
+    child.once('error', kill);
+    child.once('close', () => {
+      signal.removeEventListener('abort', kill);
+      resolve(result);
+    });
+    signal.addEventListener('abort', kill, { once: true });
+    child.send(request, (error) => {
+      if (error && !signal.aborted) kill();
+    });
+  });
 }
 
-/** Download the original protocol and resolve every requested printed page before returning text. */
+/** Resolve every requested printed page before returning text. */
 export async function readPrintedPages(
   pdfUrl: string,
   first: number,
@@ -149,8 +112,15 @@ export async function readPrintedPages(
   if (!Number.isSafeInteger(first) || !Number.isSafeInteger(last) || first < 1 || last < first) {
     return { status: 'unavailable', reason: 'printed_pages_unmapped' };
   }
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
-  let data: Uint8Array<ArrayBuffer>;
+  if (activeReads >= maxConcurrentReads) return { status: 'unavailable', reason: 'pdf_busy' };
+
+  activeReads++;
+  const timer = new AbortController();
+  const timeout = setTimeout(
+    () => timer.abort(new DOMException('PDF deadline elapsed', 'TimeoutError')),
+    deadlineMs,
+  );
+  const deadline = AbortSignal.any([signal, timer.signal]);
   try {
     const response = await fetch(document.url, {
       headers: { Accept: 'application/pdf' },
@@ -159,44 +129,33 @@ export async function readPrintedPages(
     });
     if (response.status !== 200) {
       await response.body?.cancel();
+      deadline.throwIfAborted();
       return { status: 'unavailable', reason: 'pdf_unavailable' };
     }
-    data = new Uint8Array(await response.arrayBuffer());
+    const declaredLength = response.headers.get('content-length');
+    if (declaredLength && /^\d+$/.test(declaredLength) && Number(declaredLength) > maxPdfBytes) {
+      await response.body?.cancel();
+      deadline.throwIfAborted();
+      return { status: 'unavailable', reason: 'pdf_too_large' };
+    }
+    const data = await readResponseBytes(response, maxPdfBytes, () => new PdfTooLarge());
+    deadline.throwIfAborted();
     if (new TextDecoder().decode(data.subarray(0, 5)) !== '%PDF-') {
       return { status: 'unavailable', reason: 'pdf_unavailable' };
     }
-  } catch {
-    signal.throwIfAborted();
-    return { status: 'unavailable', reason: 'pdf_unavailable' };
-  }
-
-  try {
-    const pdfjs = await getResolvedPDFJS();
+    const result = await runParser(
+      { data, first, last, heading: document.heading, columns: document.columns },
+      deadline,
+    );
     deadline.throwIfAborted();
-    const task = pdfjs.getDocument({ data, verbosity: 0, useWasm: false });
-    let cleanup: Promise<void> | undefined;
-    const destroy = () => (cleanup ??= task.destroy());
-    let abort: (() => void) | undefined;
-    const cancelled = new Promise<never>((_, reject) => {
-      abort = () => {
-        destroy().then(() => reject(deadline.reason), reject);
-      };
-      deadline.addEventListener('abort', abort, { once: true });
-    });
-    try {
-      return await Promise.race([
-        task.promise.then((pdf) =>
-          extract(pdf, first, last, document.heading, document.columns, deadline),
-        ),
-        cancelled,
-      ]);
-    } finally {
-      if (abort) deadline.removeEventListener('abort', abort);
-      await destroy();
-      deadline.throwIfAborted();
-    }
-  } catch {
+    return result;
+  } catch (error) {
     signal.throwIfAborted();
-    return { status: 'unavailable', reason: 'pdf_text_unavailable' };
+    if (timer.signal.aborted) return { status: 'unavailable', reason: 'pdf_timed_out' };
+    if (error instanceof PdfTooLarge) return { status: 'unavailable', reason: 'pdf_too_large' };
+    return { status: 'unavailable', reason: 'pdf_unavailable' };
+  } finally {
+    clearTimeout(timeout);
+    activeReads--;
   }
 }

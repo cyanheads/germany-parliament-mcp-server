@@ -45,6 +45,9 @@ const unavailableGuidance = {
   unsupported_pdf_url:
     'Open the official PDF link. The server does not extract text from that PDF host.',
   pdf_unavailable: 'Retry the same request, or open the official PDF link.',
+  pdf_too_large: 'Open the official PDF link. The PDF exceeds the 16 MiB download limit.',
+  pdf_timed_out: 'Retry the request, or open the official PDF link.',
+  pdf_busy: 'Retry after the current PDF reads finish, or open the official PDF link.',
   printed_pages_unmapped:
     'Open the official PDF link. The requested printed pages could not be matched reliably to PDF pages.',
   pdf_text_unavailable:
@@ -169,7 +172,11 @@ export const getDocument = tool(name, {
       .optional()
       .describe('Inclusive printed range selected for PDF extraction.'),
     pages: z
-      .array(printedTextPageSchema.describe('Text fragment from one verified printed page and its physical PDF page.'))
+      .array(
+        printedTextPageSchema.describe(
+          'Text fragment from one verified printed page and its physical PDF page.',
+        ),
+      )
       .optional()
       .describe(
         'PDF page text fragments within this chunk, in order. Concatenate the text fields without inserting separators.',
@@ -214,6 +221,7 @@ export const getDocument = tool(name, {
   errors: [
     DIP_ERRORS.invalid_reference,
     DIP_ERRORS.ambiguous_document,
+    DIP_ERRORS.document_lookup_incomplete,
     DIP_ERRORS.position_document_mismatch,
     DIP_ERRORS.text_changed,
     DIP_ERRORS.invalid_offset,
@@ -308,37 +316,28 @@ export const getDocument = tool(name, {
           documentId,
         });
     } else {
-      let numberCursor: string | undefined;
-      const matches = new Map<string, z.infer<typeof documentSchema>>();
-      do {
-        const page = await service.list(
-          {
-            tool: name,
-            route,
-            schema: documentProjection,
-            filters: { documentNumber, chamber: expectedPublisher, term },
-            limit: 100,
-            cursor: numberCursor,
-            match: (row) =>
-              row.documentNumber === documentNumber &&
-              row.publisher === expectedPublisher &&
-              row.kind === kind &&
-              (term === undefined || row.term === term),
-          },
-          ctx,
-        );
-        for (const row of page.items) matches.set(row.id, row);
-        numberCursor = page.nextCursor;
-      } while (numberCursor);
-      if (matches.size > 1) {
-        const candidates = [...matches.values()].map(({ id, term }) => ({ documentId: id, term }));
+      const matches = await service.findDistinctMatches(
+        {
+          route,
+          schema: documentProjection,
+          filters: { documentNumber, chamber: expectedPublisher, term },
+          match: (row) =>
+            row.documentNumber === documentNumber &&
+            row.publisher === expectedPublisher &&
+            row.kind === kind &&
+            (term === undefined || row.term === term),
+        },
+        ctx,
+      );
+      if (matches.length > 1) {
+        const candidates = matches.map(({ id, term }) => ({ documentId: id, term }));
         throw ctx.fail(
           'ambiguous_document',
           'Multiple DIP documents match this number and chamber.',
           { candidates },
         );
       }
-      document = matches.values().next().value;
+      document = matches[0];
     }
 
     if (!document || (expectedPublisher && document.publisher !== expectedPublisher)) {

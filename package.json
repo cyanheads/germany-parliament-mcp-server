@@ -22,6 +22,7 @@
     "skills/"
   ],
   "scripts": {
+    "publish-mcp": "mcp-publisher login github -token \"$(security find-generic-password -a \"$USER\" -s mcp-publisher-github-pat -w)\" && mcp-publisher publish",
     "build": "bun run scripts/build.ts",
     "rebuild": "bun run scripts/clean.ts && bun run scripts/build.ts",
     "clean": "bun run scripts/clean.ts",
@@ -48,7 +49,12 @@
     "mcp",
     "mcp-server",
     "model-context-protocol",
+    "ai-agents",
+    "ai-tools",
+    "typescript",
+    "cyanheads",
     "bundestag",
+    "bundesrat",
     "parliament",
     "germany",
     "dip"

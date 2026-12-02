@@ -64,10 +64,7 @@ export function normalizeDipId(id: string): string {
 
 /** Normalize a surname-first phrase to DIP's space-delimited syntax. */
 export function normalizeDipPersonName(name: string): string {
-  return name
-    .replace(/\s*,\s*/, ' ')
-    .trim()
-    .replace(/\s+/g, ' ');
+  return name.replaceAll(',', ' ').trim().replace(/\s+/gu, ' ');
 }
 
 /** Build deterministic upstream parameters and a fingerprint input including local filters. */

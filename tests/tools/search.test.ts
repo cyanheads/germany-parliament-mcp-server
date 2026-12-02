@@ -220,6 +220,15 @@ describe('person search', () => {
     ]);
   });
 
+  it('echoes the same normalized surname-first phrase sent to DIP for multiple name parts', async () => {
+    fetchDip.mockImplementation(() => Promise.resolve(page([], '*', 0)));
+    const result = await runToolContract(searchPersons, { name: 'Schmidt, Anna, Maria' });
+    expect(result.structuredContent).toMatchObject({
+      effectiveFilters: { name: 'Schmidt Anna Maria' },
+    });
+    expect(fetchDip.mock.calls[0]?.[0].searchParams.get('f.person')).toBe('Schmidt Anna Maria');
+  });
+
   it('tracks work-limited empty pages separately from terminal zero matches', async () => {
     for (let i = 1; i <= 8; i++) {
       fetchDip.mockResolvedValueOnce(
@@ -681,6 +690,44 @@ describe('activity search', () => {
 });
 
 describe('search continuations', () => {
+  it('evicts the oldest continuation at the retained-byte limit and preserves newer results', async () => {
+    const padding = '€'.repeat(2_097_152);
+    fetchDip.mockImplementation(async (url) =>
+      page(
+        url.searchParams.has('cursor')
+          ? []
+          : [proceeding('41'), { ...proceeding('42'), fixture: { padding } }],
+        'source-end',
+        2,
+      ),
+    );
+    const args = { title: 'Wasser', limit: 1 };
+    const first = await runToolContract(searchProceedings, args);
+    const second = await runToolContract(searchProceedings, args);
+    await runToolContract(searchProceedings, args);
+    await runToolContract(searchProceedings, args);
+    const oldest = await runToolContract(searchProceedings, {
+      ...args,
+      cursor: continuation(first),
+    });
+    expect(oldest).toMatchObject({
+      isError: true,
+      structuredContent: { error: { data: { reason: 'invalid_cursor' } } },
+    });
+    expect(text(oldest)).toContain('Restart the same tool without its cursor');
+    const newer = await runToolContract(searchProceedings, {
+      ...args,
+      cursor: continuation(second),
+    });
+    expectJsonParity(newer);
+    expect(newer.structuredContent).toMatchObject({
+      items: [{ id: '42' }],
+      returnedCount: 1,
+      matchedSoFar: 2,
+      totalCount: 2,
+    });
+  });
+
   it('returns 100 matches at the page cap and preserves the exact count on the last short page', async () => {
     fetchDip
       .mockResolvedValueOnce(

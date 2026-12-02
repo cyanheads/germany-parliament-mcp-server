@@ -3,11 +3,7 @@
   "name": "germany-parliament-mcp-server",
   "version": "0.1.0",
   "description": "Track German parliamentary proceedings, read printed papers and plenary protocols, and find parliamentary activities and persons via MCP. STDIO or Streamable HTTP.",
-  "author": {
-    "name": "cyanheads",
-    "email": "casey@caseyjhand.com",
-    "url": "https://caseyjhand.com"
-  },
+  "author": { "name": "cyanheads" },
   "repository": {
     "type": "git",
     "url": "https://github.com/cyanheads/germany-parliament-mcp-server"
