@@ -19,11 +19,17 @@
 
 </div>
 
+<div align="center">
+
+**Public Hosted Server:** [https://germany-parliament.caseyjhand.com/mcp](https://germany-parliament.caseyjhand.com/mcp)
+
+</div>
+
 ---
 
 ## Overview
 
-Parliamentary records from [DIP](https://dip.bundestag.de/), the joint documentation system of Germany's Bundestag and Bundesrat. Find a bill or inquiry and follow it step by step, read printed papers and plenary protocols as whole-document text or as the exact printed pages a step cites, and see what a person said or asked. Runs as a stdio process or a local Streamable HTTP server and needs a DIP API key.
+Parliamentary records from [DIP](https://dip.bundestag.de/), the joint documentation system of Germany's Bundestag and Bundesrat. Find a bill or inquiry and follow it step by step, read printed papers and plenary protocols as whole-document text or as the exact printed pages a step cites, and see what a person said or asked. Runs as a stdio process, a local Streamable HTTP server, or the public hosted endpoint above; run locally, it needs a DIP API key.
 
 ### Tools
 
@@ -113,7 +119,13 @@ Agent-friendly output:
 
 ## Getting started
 
-Add it to Claude Code:
+Connect to the hosted instance, no install:
+
+```sh
+claude mcp add --transport http germany-parliament-mcp-server https://germany-parliament.caseyjhand.com/mcp
+```
+
+Or run it locally:
 
 ```sh
 claude mcp add germany-parliament-mcp-server -e BUNDESTAG_API_KEY=your-key -- npx -y @cyanheads/germany-parliament-mcp-server
@@ -140,6 +152,7 @@ The [DIP API help page](https://dip.bundestag.de/%C3%BCber-dip/hilfe/api) publis
 | Variable | Description | Default |
 |:---|:---|:---|
 | `BUNDESTAG_API_KEY` | **Required.** DIP API key. When DIP replaces its public key, the old one fails as `dip_unauthorized`: set the current key and restart. | — |
+| `BUNDESTAG_CHALLENGE_SOLVER_URL` | Optional. A FlareSolverr-compatible endpoint such as [Byparr](https://github.com/ThePhaseless/Byparr) or [FlareSolverr](https://github.com/FlareSolverr/FlareSolverr) (`http://byparr:8191/v1`), for hosts whose network gets DIP's bot challenge on every request. The server asks the solver to fetch the challenged URL, which never carries the API key, then retries with the clearance cookie and reuses it until it expires. Without it, a challenged call fails as `dip_challenged`. | — |
 | `MCP_TRANSPORT_TYPE` | Transport: `stdio` or `http`. | `stdio` |
 | `MCP_HTTP_PORT` | HTTP server port. | `3010` |
 | `MCP_SESSION_MODE` | HTTP session mode: `stateless`, `stateful`, or `auto`. | `stateless` |
@@ -203,11 +216,11 @@ The image defaults to HTTP transport, stateless session mode, and logs to `/var/
 | Directory | Purpose |
 |:---|:---|
 | `src/mcp-server/tools` | Tool definitions (`*.tool.ts`), with shared input fields, document-designation parsing, and text windowing. |
-| `src/services/dip` | DIP API service — request queue and retries, filter mapping, proceeding joins, and in-memory cursor checkpoints. |
+| `src/services/dip` | DIP API service — request queue and retries, bot-challenge clearance, filter mapping, proceeding joins, and in-memory cursor checkpoints. |
 | `src/services/pdf` | Official-PDF reader — printed-to-physical page mapping and text extraction in a separate process. |
 | `src/dip-records` | DIP record schemas, their projection to English field names, and document citations. |
 | `src/reference` | Term dates, German filter examples, identifier formats, and reuse terms served by `bundestag_list_reference`. |
-| `src/config` | `BUNDESTAG_API_KEY` parsing and validation with Zod. |
+| `src/config` | `BUNDESTAG_API_KEY` and `BUNDESTAG_CHALLENGE_SOLVER_URL` parsing and validation with Zod. |
 | `tests/` | Unit and integration tests for the tools, the DIP service, and PDF reading. |
 
 ## Development guide

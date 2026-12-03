@@ -7,6 +7,9 @@
     "source": "github"
   },
   "version": "0.2.1",
+  "remotes": [
+    { "type": "streamable-http", "url": "https://germany-parliament.caseyjhand.com/mcp" }
+  ],
   "packages": [
     {
       "registryType": "npm",
@@ -21,6 +24,12 @@
           "format": "string",
           "isRequired": true,
           "isSecret": true
+        },
+        {
+          "name": "BUNDESTAG_CHALLENGE_SOLVER_URL",
+          "description": "FlareSolverr-compatible endpoint that clears DIP's bot challenge on networks DIP challenges. Never receives the API key.",
+          "format": "string",
+          "isRequired": false
         },
         {
           "name": "MCP_LOG_LEVEL",
@@ -47,6 +56,12 @@
           "format": "string",
           "isRequired": true,
           "isSecret": true
+        },
+        {
+          "name": "BUNDESTAG_CHALLENGE_SOLVER_URL",
+          "description": "FlareSolverr-compatible endpoint that clears DIP's bot challenge on networks DIP challenges. Never receives the API key.",
+          "format": "string",
+          "isRequired": false
         },
         {
           "name": "MCP_TRANSPORT_TYPE",
