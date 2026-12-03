@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.2.1](changelog/0.2.x/0.2.1.md) — 2026-12-02
+
+Find activities for a debate step, follow citation locators, and read verified Bundestag paper title pages.
+
 ## [0.2.0](changelog/0.2.x/0.2.0.md) — 2026-12-02
 
 Follow German parliamentary records with a research guide and read cited printed pages from official PDFs.
