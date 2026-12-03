@@ -1,4 +1,4 @@
-/** src/config/server-config.ts — DIP credential validation at startup. */
+/** src/config/server-config.ts — DIP credential and challenge-solver validation at startup. */
 
 import { z } from '@cyanheads/mcp-ts-core';
 import { parseEnvConfig } from '@cyanheads/mcp-ts-core/config';
@@ -8,9 +8,16 @@ const configSchema = z.object({
     .string()
     .trim()
     .regex(/^[!-~]+$/, 'Provide a current DIP API key'),
+  // `z.httpUrl()` refuses single-label hosts such as a solver container named `byparr`.
+  challengeSolverUrl: z.url({ protocol: /^https?$/ }).optional(),
 });
 
-/** Read the DIP credential from the environment. */
-export function getServerConfig() {
-  return parseEnvConfig(configSchema, { apiKey: 'BUNDESTAG_API_KEY' });
+export type ServerConfig = z.infer<typeof configSchema>;
+
+/** Read the DIP credential and the optional FlareSolverr-compatible challenge solver from the environment. */
+export function getServerConfig(): ServerConfig {
+  return parseEnvConfig(configSchema, {
+    apiKey: 'BUNDESTAG_API_KEY',
+    challengeSolverUrl: 'BUNDESTAG_CHALLENGE_SOLVER_URL',
+  });
 }

@@ -148,15 +148,22 @@ const configSchema = z.object({
     .string()
     .trim()
     .regex(/^[!-~]+$/, 'Provide a current DIP API key'),
+  // `z.httpUrl()` refuses single-label hosts such as a solver container named `byparr`.
+  challengeSolverUrl: z.url({ protocol: /^https?$/ }).optional(),
 });
 
-/** Read the DIP credential from the environment. */
-export function getServerConfig() {
-  return parseEnvConfig(configSchema, { apiKey: 'BUNDESTAG_API_KEY' });
+export type ServerConfig = z.infer<typeof configSchema>;
+
+/** Read the DIP credential and the optional FlareSolverr-compatible challenge solver from the environment. */
+export function getServerConfig(): ServerConfig {
+  return parseEnvConfig(configSchema, {
+    apiKey: 'BUNDESTAG_API_KEY',
+    challengeSolverUrl: 'BUNDESTAG_CHALLENGE_SOLVER_URL',
+  });
 }
 ```
 
-`parseEnvConfig` maps Zod schema paths → env var names so validation errors name the actual variable (`BUNDESTAG_API_KEY`) rather than the internal path (`apiKey`). `initDipService()` reads it once in `createApp()` setup, so an absent or malformed key fails startup with a clean banner. A key DIP has retired passes startup and fails each call as `dip_unauthorized`.
+`parseEnvConfig` maps Zod schema paths → env var names so validation errors name the actual variable (`BUNDESTAG_API_KEY`) rather than the internal path (`apiKey`). `initDipService()` reads it once in `createApp()` setup, so an absent or malformed key fails startup with a clean banner. A key DIP has retired passes startup and fails each call as `dip_unauthorized`. An invalid `BUNDESTAG_CHALLENGE_SOLVER_URL` also fails startup; `src/services/dip/dip-challenge.ts` uses the solver to clear DIP's bot challenge (`docs/design.md` § Service, packaging, and acceptance).
 
 An empty value and a whole-value `${…}` placeholder (what an MCPB or plugin host forwards when a user leaves an option blank) read as unset: an optional field stays `undefined`, a defaulted field takes its default. No per-field `z.preprocess` guard is needed.
 
@@ -255,12 +262,13 @@ See framework CLAUDE.md and the `api-errors` skill for the full auto-classificat
 src/
   index.ts                              # createApp(): seven tools, DIP service setup/teardown
   config/
-    server-config.ts                    # BUNDESTAG_API_KEY (Zod schema)
+    server-config.ts                    # BUNDESTAG_API_KEY, BUNDESTAG_CHALLENGE_SOLVER_URL (Zod schema)
   dip-records/                          # DIP record schemas, English projections, citations
   reference/                            # Term dates, filter vocabularies, identifier and reuse guidance
   services/
     read-response-bytes.ts              # Byte-capped HTTP body reads
     dip/
+      dip-challenge.ts                  # Process-wide Enodia bot-challenge clearance from a FlareSolverr-compatible solver
       dip-client.ts                     # Fixed-origin GET transport: request queue, retries, 8 MiB cap
       dip-contract.ts                   # Attribution, list metadata, DIP_ERRORS contract
       dip-query.ts                      # Per-route filter → DIP parameter mapping

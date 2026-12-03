@@ -151,9 +151,17 @@ export const DIP_ERRORS = {
   dip_invalid_response: {
     reason: 'dip_invalid_response',
     code: Code.SerializationError,
-    when: 'DIP returned malformed or oversized data, or a different record than requested.',
+    when: 'DIP returned malformed or oversized data, a redirect or unexpected status, or a different record than requested.',
     recovery:
       'Retry the same tool. Report a repeated invalid response with the tool name and record ID.',
+    thrownBy: 'service',
+  },
+  dip_challenged: {
+    reason: 'dip_challenged',
+    code: Code.ServiceUnavailable,
+    when: 'DIP answered with its bot challenge, and no challenge solver cleared it.',
+    recovery:
+      'Retry the same tool later. If DIP challenges every call, point BUNDESTAG_CHALLENGE_SOLVER_URL at a working FlareSolverr-compatible solver and restart the server.',
     thrownBy: 'service',
   },
 } as const;

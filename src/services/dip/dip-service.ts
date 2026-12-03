@@ -2,7 +2,7 @@
 
 import { Buffer } from 'node:buffer';
 import { type Context, z } from '@cyanheads/mcp-ts-core';
-import { getServerConfig } from '../../config/server-config.js';
+import { getServerConfig, type ServerConfig } from '../../config/server-config.js';
 import {
   createDipClient,
   type DipDetailRoute,
@@ -143,8 +143,8 @@ class DipService {
   private readonly checkpoints = new Map<string, Checkpoint>();
   private checkpointBytes = 0;
 
-  constructor(apiKey: string) {
-    this.client = createDipClient(apiKey);
+  constructor(config: ServerConfig) {
+    this.client = createDipClient(config);
   }
 
   /** Resolve one DIP ID in the requested entity collection, or return undefined for a 404. */
@@ -416,9 +416,9 @@ class DipService {
 
 let service: DipService | undefined;
 
-/** Validate the API key and initialize the service during application setup. */
+/** Validate the API key and solver URL and initialize the service during application setup. */
 export function initDipService(): void {
-  service = new DipService(getServerConfig().apiKey);
+  service = new DipService(getServerConfig());
 }
 
 /** Obtain the single service initialized by application setup. */
@@ -427,7 +427,7 @@ export function getDipService(): DipService {
   return service;
 }
 
-/** Dispose the process-wide DIP request queue during application teardown. */
+/** Dispose the process-wide DIP request queue and challenge clearance during application teardown. */
 export function disposeDipService(): void {
   service = undefined;
   disposeDipClient();

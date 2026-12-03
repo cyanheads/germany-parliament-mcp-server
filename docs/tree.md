@@ -1,6 +1,6 @@
 # germany-parliament-mcp-server - Directory Structure
 
-Generated on: 2026-12-03 01:07:00
+Generated on: 2026-12-03 20:01:03
 
 ```text
 germany-parliament-mcp-server/
@@ -169,6 +169,7 @@ germany-parliament-mcp-server/
 │   │   └── dip-vocabularies.ts
 │   ├── services/
 │   │   ├── dip/
+│   │   │   ├── dip-challenge.ts
 │   │   │   ├── dip-client.ts
 │   │   │   ├── dip-contract.ts
 │   │   │   ├── dip-query.ts
@@ -187,6 +188,7 @@ germany-parliament-mcp-server/
 │   ├── integration/
 │   │   └── pdf-worker-packaging.test.ts
 │   ├── services/
+│   │   ├── dip-challenge.test.ts
 │   │   ├── dip-service.test.ts
 │   │   ├── pdf-pages.test.ts
 │   │   └── pdf-worker.test.ts

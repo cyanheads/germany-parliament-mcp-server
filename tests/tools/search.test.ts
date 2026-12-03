@@ -1087,6 +1087,8 @@ describe('DIP error recovery', () => {
 
   it.each([
     [400, Code.InvalidParams, 'dip_rejected_request', 'bundestag_list_reference', 1],
+    [422, Code.InvalidParams, 'dip_rejected_request', 'bundestag_list_reference', 1],
+    [405, Code.SerializationError, 'dip_invalid_response', 'Retry the same tool', 1],
     [401, Code.ConfigurationError, 'dip_unauthorized', 'BUNDESTAG_API_KEY', 1],
     [429, Code.ServiceUnavailable, 'dip_rate_limited', 'Retry the same tool', 3],
     [503, Code.ServiceUnavailable, 'dip_unavailable', 'Retry the same tool', 3],
@@ -1120,6 +1122,42 @@ describe('DIP error recovery', () => {
           error: { data: { retryable: true, retryAfter: 5 } },
         });
       }
+    },
+  );
+
+  it.each([
+    [
+      'a redirect',
+      'https://fixture.invalid/location-token',
+      Code.SerializationError,
+      'dip_invalid_response',
+      'redirect',
+      'Retry the same tool',
+    ],
+    [
+      'the bot challenge',
+      '/.enodia/challenge?redirect=%2Fapi%2Fv1%2Fvorgang%3Flocation-token',
+      Code.ServiceUnavailable,
+      'dip_challenged',
+      'bot challenge',
+      'BUNDESTAG_CHALLENGE_SOLVER_URL',
+    ],
+  ] as const)(
+    'reports %s without following or echoing it',
+    async (_label, location, code, reason, message, hint) => {
+      fetchDip.mockResolvedValueOnce(new Response(null, { status: 303, headers: { location } }));
+      const result = await runToolContract(searchProceedings, { title: 'Gesetz' });
+      expect(result).toMatchObject({
+        isError: true,
+        structuredContent: {
+          error: { code, data: { reason, recovery: { hint: expect.stringContaining(hint) } } },
+        },
+      });
+      expect(text(result)).toContain(message);
+      expect(text(result)).toContain(hint);
+      expect(JSON.stringify(result)).not.toContain('location-token');
+      expect(fetchDip).toHaveBeenCalledTimes(1);
+      expect(fetchDip.mock.calls[0]?.[1]?.redirect).toBe('manual');
     },
   );
 });

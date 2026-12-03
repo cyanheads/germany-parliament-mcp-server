@@ -129,6 +129,7 @@ export const listErrors = [
   DIP_ERRORS.dip_unavailable,
   DIP_ERRORS.dip_rejected_request,
   DIP_ERRORS.dip_invalid_response,
+  DIP_ERRORS.dip_challenged,
 ] as const;
 
 export const readAnnotations = {

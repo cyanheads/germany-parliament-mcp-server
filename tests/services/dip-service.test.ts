@@ -1,7 +1,7 @@
 /** tests/services/dip-service.test.ts — fixed-origin transport, parsing, and HTTP retry behavior. */
 
 import { z } from '@cyanheads/mcp-ts-core';
-import { JsonRpcErrorCode as Code } from '@cyanheads/mcp-ts-core/errors';
+import { JsonRpcErrorCode as Code, McpError } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext } from '@cyanheads/mcp-ts-core/testing';
 import { expect, it, vi } from 'vitest';
 import { getDipService } from '@/services/dip/dip-service.js';
@@ -55,16 +55,63 @@ it.each([
   expect(fetchDip).toHaveBeenCalledTimes(1);
 });
 
-it('does not follow a redirect away from DIP', async () => {
-  fetchDip.mockResolvedValueOnce(
-    new Response(null, { status: 302, headers: { location: 'https://fixture.invalid/' } }),
+/** The rejection a DIP read settles with, flattened to what an error envelope can carry. */
+async function failure(read: Promise<unknown>) {
+  const error = await read.then(
+    () => expect.unreachable('The DIP read resolved.'),
+    (reason: unknown) => reason,
   );
-  await expect(
-    getDipService().get('vorgang', '11', record, createMockContext()),
-  ).rejects.toMatchObject({
+  expect(error).toBeInstanceOf(McpError);
+  const { code, message, data } = error as McpError;
+  return { code, message, data, serialized: JSON.stringify({ message, data }) };
+}
+
+it('does not follow a redirect away from DIP and reports it as an invalid response', async () => {
+  fetchDip.mockResolvedValueOnce(
+    new Response(null, {
+      status: 302,
+      headers: { location: 'https://fixture.invalid/redirect-target-token' },
+    }),
+  );
+  const error = await failure(getDipService().get('vorgang', '11', record, createMockContext()));
+  expect(error).toMatchObject({
     code: Code.SerializationError,
-    data: { reason: 'dip_rejected_request', status: 302 },
+    message: expect.stringMatching(/redirect/i),
+    data: { reason: 'dip_invalid_response', status: 302 },
   });
+  expect(error.serialized).not.toContain('redirect-target-token');
+  expect(fetchDip).toHaveBeenCalledTimes(1);
+  expect(fetchDip.mock.calls[0]?.[1]?.redirect).toBe('manual');
+});
+
+it.each([405, 406, 410])('reports an unexpected HTTP %i as an invalid response', async (status) => {
+  fetchDip.mockResolvedValueOnce(new Response('private upstream body', { status }));
+  const error = await failure(getDipService().get('vorgang', '11', record, createMockContext()));
+  expect(error).toMatchObject({
+    code: Code.SerializationError,
+    data: { reason: 'dip_invalid_response', status },
+  });
+  expect(error.serialized).not.toContain('private upstream body');
+  expect(fetchDip).toHaveBeenCalledTimes(1);
+});
+
+it('names the bot challenge when DIP challenges a request and no solver is configured', async () => {
+  fetchDip.mockResolvedValueOnce(
+    new Response(null, {
+      status: 303,
+      headers: {
+        location:
+          'https://search.dip.bundestag.de/.enodia/challenge?redirect=%2Fapi%2Fv1%2Fvorgang%2F11',
+      },
+    }),
+  );
+  const error = await failure(getDipService().get('vorgang', '11', record, createMockContext()));
+  expect(error).toMatchObject({
+    code: Code.ServiceUnavailable,
+    message: expect.stringContaining('bot challenge'),
+    data: { reason: 'dip_challenged', status: 303 },
+  });
+  expect(error.serialized).not.toContain('enodia');
   expect(fetchDip).toHaveBeenCalledTimes(1);
   expect(fetchDip.mock.calls[0]?.[1]?.redirect).toBe('manual');
 });

@@ -19,6 +19,12 @@
       "description": "DIP API key. The DIP API help page (https://dip.bundestag.de/%C3%BCber-dip/hilfe/api) publishes a current public key; DIP also issues personal keys on request.",
       "sensitive": true,
       "required": true
+    },
+    "bundestag_challenge_solver_url": {
+      "type": "string",
+      "title": "Challenge solver URL",
+      "description": "Optional. A FlareSolverr-compatible endpoint (such as http://localhost:8191/v1) that clears DIP's bot challenge on networks DIP challenges on every request. Never receives the API key.",
+      "default": ""
     }
   },
   "mcpServers": {
@@ -27,7 +33,8 @@
       "args": ["-y", "@cyanheads/germany-parliament-mcp-server"],
       "env": {
         "MCP_TRANSPORT_TYPE": "stdio",
-        "BUNDESTAG_API_KEY": "${user_config.bundestag_api_key}"
+        "BUNDESTAG_API_KEY": "${user_config.bundestag_api_key}",
+        "BUNDESTAG_CHALLENGE_SOLVER_URL": "${user_config.bundestag_challenge_solver_url}"
       }
     }
   }

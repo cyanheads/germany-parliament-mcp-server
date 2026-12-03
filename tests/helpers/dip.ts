@@ -7,13 +7,15 @@ import { disposeDipService, initDipService } from '@/services/dip/dip-service.js
 export const date = '2025-04-01';
 export const updatedAt = '2025-04-03T05:06:07Z';
 
-export function useDip() {
+/** Stub DIP's HTTP boundary; a blank solver URL reads as unset, whatever a local `.env` holds. */
+export function useDip({ challengeSolverUrl = '' } = {}) {
   const fetchMock = vi.fn<(url: URL, request?: RequestInit) => Promise<Response>>(async (url) => {
     throw new Error(`Unexpected DIP request: ${url}`);
   });
   beforeEach(() => {
     fetchMock.mockReset();
     vi.stubEnv('BUNDESTAG_API_KEY', 'fixture-key');
+    vi.stubEnv('BUNDESTAG_CHALLENGE_SOLVER_URL', challengeSolverUrl);
     vi.stubGlobal('fetch', fetchMock);
     initDipService();
   });

@@ -5,6 +5,6 @@
     "env": {
       "MCP_TRANSPORT_TYPE": "stdio"
     },
-    "env_vars": ["BUNDESTAG_API_KEY"]
+    "env_vars": ["BUNDESTAG_API_KEY", "BUNDESTAG_CHALLENGE_SOLVER_URL"]
   }
 }
