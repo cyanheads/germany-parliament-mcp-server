@@ -109,9 +109,7 @@ it.each([
 ] as const)(
   'normalizes %s for search with chamber %s',
   async (documentNumber, chamber, publisher) => {
-    fetchDip
-      .mockResolvedValueOnce(page([paper], 'end', 1))
-      .mockResolvedValueOnce(page([], 'end', 1));
+    fetchDip.mockResolvedValueOnce(page([paper], 'end', 1));
     const result = await runToolContract(searchDocuments, {
       kind: 'paper',
       documentNumber,
@@ -140,6 +138,89 @@ it.each([
     expect(fetchDip).not.toHaveBeenCalled();
   },
 );
+
+it.each([
+  ['paper', 'Drs. 20/6875', 'BT', 'BT', '20/6875', '/api/v1/drucksache'],
+  ['paper', 'Drs. 20/6875', undefined, undefined, '20/6875', '/api/v1/drucksache'],
+  ['protocol', 'Plenarprotokoll 20/120', 'BT', 'BT', '20/120', '/api/v1/plenarprotokoll'],
+  ['protocol', 'Plenarprotokoll 20/120', undefined, undefined, '20/120', '/api/v1/plenarprotokoll'],
+  ['protocol', 'bt - Plenarprotokoll 20/120', undefined, 'BT', '20/120', '/api/v1/plenarprotokoll'],
+  ['protocol', 'PlPr. 20/120', 'BT', 'BT', '20/120', '/api/v1/plenarprotokoll'],
+  ['protocol', 'PlPr. 20/120', undefined, undefined, '20/120', '/api/v1/plenarprotokoll'],
+  [
+    'protocol',
+    'BR-Plenarprotokoll zu 1050 (A)',
+    undefined,
+    'BR',
+    'zu 1050 (A)',
+    '/api/v1/plenarprotokoll',
+  ],
+] as const)(
+  'normalizes %s designation %s consistently in both tools (chamber %s)',
+  async (kind, documentNumber, chamber, publisher, number, route) => {
+    const record = {
+      ...paper,
+      dokumentart: kind === 'paper' ? 'Drucksache' : 'Plenarprotokoll',
+      dokumentnummer: number,
+      herausgeber: publisher ?? 'BT',
+    };
+    const request = { kind, documentNumber, ...(chamber && { chamber }) };
+    fetchDip.mockResolvedValueOnce(page([record], 'end', 1));
+    const search = await runToolContract(searchDocuments, request);
+    expectJsonParity(search);
+    expect(search.structuredContent).toMatchObject({
+      effectiveFilters: { documentNumber: number },
+      items: [{ id: record.id, documentNumber: number, publisher: record.herausgeber }],
+    });
+    const assertQuery = (query: URL | undefined) => {
+      expect(query?.pathname).toBe(route);
+      expect(query?.searchParams.get('f.dokumentnummer')).toBe(number);
+      expect(query?.searchParams.get('f.zuordnung')).toBe(publisher ?? null);
+    };
+    assertQuery(fetchDip.mock.calls[0]?.[0]);
+    if (!publisher) {
+      expectRecovery(
+        await runToolContract(getDocument, request),
+        'invalid_reference',
+        'bundestag_list_reference',
+      );
+      expect(fetchDip).toHaveBeenCalledTimes(1);
+      return;
+    }
+    fetchDip
+      .mockResolvedValueOnce(page([record], 'end', 1))
+      .mockResolvedValueOnce(page([], 'end', 1))
+      .mockResolvedValueOnce(Response.json({ ...record, text: 'DIP text' }));
+    const lookup = await runToolContract(getDocument, request);
+    expectJsonParity(lookup);
+    expect(lookup.structuredContent).toMatchObject({
+      found: true,
+      effectiveFilters: { chamber: publisher, documentNumber: number },
+      document: { id: record.id },
+      text: 'DIP text',
+    });
+    assertQuery(fetchDip.mock.calls[1]?.[0]);
+  },
+);
+
+it.each([
+  { kind: 'paper', documentNumber: 'PlPr. 20/120', chamber: 'BT' },
+  { kind: 'protocol', documentNumber: 'Drs. 20/6875', chamber: 'BT' },
+  { kind: 'paper', documentNumber: 'Plenarprotokoll 20/120', chamber: 'BT' },
+  { kind: 'protocol', documentNumber: 'BT-Plenarprotokoll 20/120', chamber: 'BR' },
+] as const)('rejects conflicting designations in both tools before HTTP (%j)', async (request) => {
+  expectRecovery(
+    await runToolContract(searchDocuments, request),
+    'invalid_reference',
+    'bundestag_list_reference',
+  );
+  expectRecovery(
+    await runToolContract(getDocument, request),
+    'invalid_reference',
+    'bundestag_list_reference',
+  );
+  expect(fetchDip).not.toHaveBeenCalled();
+});
 
 it('maps and resumes direct paper pages by printed label', async () => {
   const pdf = syntheticPdf([['Cover'], ['A🗳B'], ['CD']], {

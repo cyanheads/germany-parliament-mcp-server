@@ -263,14 +263,63 @@ it.each([
   expect(fetchDip).not.toHaveBeenCalled();
 });
 
-it('reports a by-ID publisher disagreement as a lookup miss', async () => {
-  fetchDip.mockResolvedValueOnce(Response.json(paper));
-  const result = await read({ kind: 'paper', documentId: '101', chamber: 'BR' });
+it.each([
+  [{ mode: 'text' }, 'BT', 'chamber: "BT"'],
+  [{ mode: 'text', positionId: '303' }, 'BT', 'chamber: "BT"'],
+  [{ mode: 'text', startPage: 7 }, 'BT', 'chamber: "BT"'],
+  [{ mode: 'proceedings' }, 'BT', 'chamber: "BT"'],
+  [{ mode: 'text' }, 'Other Publisher', 'omit chamber'],
+] as const)(
+  'reports a by-ID publisher disagreement before following %j with publisher %s',
+  async (options, publisher, hint) => {
+    fetchDip.mockResolvedValueOnce(Response.json({ ...paper, herausgeber: publisher }));
+    const result = await read({ kind: 'paper', documentId: '101', chamber: 'BR', ...options });
+    expectFailure(result, 'invalid_reference', hint);
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        message: expect.stringContaining(publisher),
+        data: {
+          documentId: '101',
+          publisher,
+          recovery: { hint: expect.stringContaining('same documentId') },
+        },
+      },
+    });
+    expect(text(result)).toContain(publisher);
+    expect(text(result)).toContain('same documentId');
+    expect(fetchDip.mock.calls.map(([url]) => url.pathname)).toEqual(['/api/v1/drucksache/101']);
+  },
+);
+
+it('returns a miss for an absent document ID with a chamber', async () => {
+  fetchDip.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  const result = await read({ kind: 'paper', documentId: '101', chamber: 'BT' });
   expectJsonParity(result);
+  expect(result.structuredContent).toMatchObject({ found: false });
+  expect(fetchDip).toHaveBeenCalledTimes(1);
+});
+
+it('returns a miss when no number and chamber match exactly', async () => {
+  fetchDip
+    .mockResolvedValueOnce(page([{ ...paper, herausgeber: 'BR' }], 'end', 1))
+    .mockResolvedValueOnce(page([], 'end', 1));
+  const result = await read({ kind: 'paper', documentNumber: '21/123', chamber: 'BT' });
+  expectJsonParity(result);
+  expect(result.structuredContent).toMatchObject({ found: false });
+  expect(fetchDip).toHaveBeenCalledTimes(2);
+});
+
+it('reports wrong-kind metadata before checking its publisher', async () => {
+  fetchDip.mockResolvedValueOnce(Response.json({ ...protocol, id: '101' }));
+  const result = await read({ kind: 'paper', documentId: '101', chamber: 'BT' });
+  expect(result.isError).toBe(true);
   expect(result.structuredContent).toMatchObject({
-    found: false,
-    guidance: expect.stringContaining('bundestag_search_documents'),
+    error: {
+      message: 'DIP returned the wrong document kind.',
+      data: { reason: 'dip_invalid_response' },
+    },
   });
+  expect(text(result)).toContain('DIP returned the wrong document kind.');
   expect(fetchDip).toHaveBeenCalledTimes(1);
 });
 
@@ -585,8 +634,7 @@ it.each([
     .mockResolvedValueOnce(Response.json(document))
     .mockResolvedValueOnce(
       page([{ ...proceeding, id: '402', initiative: ['Bundesrat'] }], 'end', 2),
-    )
-    .mockResolvedValueOnce(page([], 'end', 2));
+    );
   const input = { kind, documentId: document.id, mode: 'proceedings' as const };
   const first = await read({ ...input, limit: 1 });
   expectJsonParity(first);
@@ -603,7 +651,8 @@ it.each([
     totalCount: 2,
   });
   expect(second.structuredContent).not.toHaveProperty('nextCursor');
-  for (const index of [1, 3, 4]) {
+  expect(fetchDip).toHaveBeenCalledTimes(4);
+  for (const index of [1, 3]) {
     const url = fetchDip.mock.calls[index]?.[0];
     expect(url?.pathname).toBe('/api/v1/vorgang');
     expect(url?.searchParams.get(filter)).toBe(document.id);

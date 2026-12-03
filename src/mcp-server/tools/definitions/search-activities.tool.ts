@@ -1,4 +1,4 @@
-/** @fileoverview Trace parliamentary speeches, questions and motions by person or proceeding. */
+/** @fileoverview Trace parliamentary speeches, questions, motions, and authorship. */
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { activityProjection, activitySchema } from '@/dip-records/activity.js';
 import { documentKindSchema } from '@/dip-records/citation.js';
@@ -22,7 +22,7 @@ import {
 export const searchActivities = tool('bundestag_search_activities', {
   title: 'Search German Parliamentary Activities',
   description:
-    'Trace parliamentary speeches, questions, motions, and authorship by person, proceeding, or document. Use one person selector at a time: a person ID from bundestag_search_persons or a surname-first name. Use a proceeding ID from bundestag_search_proceedings or a paper or protocol’s kind and DIP ID from bundestag_search_documents.',
+    'Trace parliamentary speeches, questions, motions, and authorship by person, proceeding, step, or document. Use one person selector at a time: a person ID from bundestag_search_persons or a surname-first name. Use a proceeding ID from bundestag_search_proceedings or a step’s id from bundestag_get_proceeding as positionId. Select a paper or protocol by its kind and DIP ID from bundestag_search_documents.',
   annotations: readAnnotations,
   input: z
     .strictObject({
@@ -32,9 +32,14 @@ export const searchActivities = tool('bundestag_search_activities', {
         'DIP person ID returned by bundestag_search_persons.',
       ),
       personName,
-      activityType: optionalText('Exact German activity type, such as Rede.'),
+      activityType: optionalText(
+        'Whole German activity type, such as Rede, matched case-insensitively.',
+      ),
       proceedingId: optionalField(dipId).describe(
         'Limit activities to positions in this proceeding.',
+      ),
+      positionId: optionalField(dipId).describe(
+        'Limit activities to this step id from bundestag_get_proceeding. Omit proceedingId.',
       ),
       documentKind: optionalField(documentKindSchema).describe(
         'Kind of the document selected by documentId.',
@@ -48,13 +53,20 @@ export const searchActivities = tool('bundestag_search_activities', {
       checkDateRange(input, ctx);
       if (Boolean(input.documentKind) !== Boolean(input.documentId))
         ctx.addIssue({ code: 'custom', message: 'Supply documentKind and documentId together.' });
+      if (input.proceedingId && input.positionId)
+        ctx.addIssue({ code: 'custom', message: 'Supply either proceedingId or positionId.' });
       if (
-        (!input.personId && !input.personName && !input.proceedingId && !input.documentId) ||
+        (!input.personId &&
+          !input.personName &&
+          !input.proceedingId &&
+          !input.positionId &&
+          !input.documentId) ||
         (input.personId && input.personName)
       )
         ctx.addIssue({
           code: 'custom',
-          message: 'Use a person ID or a surname-first name, or select a proceeding or document.',
+          message:
+            'Use a person ID or a surname-first name, or select a proceeding, step, or document.',
         });
     }),
   output: z.object({
@@ -65,6 +77,7 @@ export const searchActivities = tool('bundestag_search_activities', {
   errors: [...listErrors],
   async handler({ limit, cursor, ...filters }, ctx) {
     const { proceedingId, documentKind, documentId, ...native } = filters;
+    const activityType = filters.activityType?.toLocaleLowerCase('de');
     const page = await getDipService().list<z.infer<typeof activitySchema>>(
       {
         tool: 'bundestag_search_activities',
@@ -78,7 +91,9 @@ export const searchActivities = tool('bundestag_search_activities', {
         limit,
         cursor,
         ...(proceedingId && { join: { proceedingId } }),
-        ...(filters.activityType && { match: (row) => row.activityType === filters.activityType }),
+        ...(activityType && {
+          match: (row) => row.activityType.toLocaleLowerCase('de') === activityType,
+        }),
       },
       ctx,
     );
@@ -89,8 +104,8 @@ export const searchActivities = tool('bundestag_search_activities', {
         filters,
         page,
         filters.personName
-          ? 'Search by surname with bundestag_search_persons, then retry with its person ID and wider dates. Check any proceeding or document filter.'
-          : 'Check the selected person, proceeding, or document ID and broaden the activity type or date filters.',
+          ? 'Search by surname with bundestag_search_persons, then retry with its person ID and wider dates. Check any proceeding, step, or document filter.'
+          : 'Check the selected person, proceeding, step, or document ID and broaden the activity type or date filters.',
       ),
     };
   },

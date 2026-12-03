@@ -9,8 +9,12 @@ const layoutPath = new URL(
   import.meta.url.endsWith('.ts') ? './protocol-page-layout.ts' : './protocol-page-layout.js',
   import.meta.url,
 );
-const { pageText, printedHeading, readPageLayout }: typeof import('./protocol-page-layout.js') =
-  await import(layoutPath.href);
+const {
+  matchesTitleMasthead,
+  pageText,
+  printedHeading,
+  readPageLayout,
+}: typeof import('./protocol-page-layout.js') = await import(layoutPath.href);
 
 export type ParserRequest = {
   data: Uint8Array<ArrayBuffer>;
@@ -18,11 +22,12 @@ export type ParserRequest = {
   last: number;
   heading: RegExp;
   columns: boolean;
+  titleMasthead?: RegExp;
 };
 
 async function extract(
   pdf: PdfDocument,
-  { first, last, heading, columns }: Omit<ParserRequest, 'data'>,
+  { first, last, heading, columns, titleMasthead }: Omit<ParserRequest, 'data'>,
 ): Promise<PrintedPagesResult> {
   if (last - first >= pdf.numPages) {
     return { status: 'unavailable', reason: 'printed_pages_unmapped' };
@@ -30,12 +35,9 @@ async function extract(
   const labels = await pdf.getPageLabels();
   const physicalLabels = labels?.every((label, index) => label === String(index + 1));
   const mapped = new Map<number, number>();
-  for (let printed = first; printed <= last; printed++) {
-    const destination = await pdf.getDestination(`P.${printed}`);
-    const reference: unknown = destination?.[0];
+  async function physicalPageFromDestination(reference: unknown): Promise<number | undefined> {
     if (typeof reference === 'number' && Number.isInteger(reference)) {
-      mapped.set(printed, reference + 1);
-      continue;
+      return reference + 1;
     }
     if (
       reference &&
@@ -45,9 +47,14 @@ async function extract(
       typeof reference.num === 'number' &&
       typeof reference.gen === 'number'
     ) {
-      mapped.set(printed, (await pdf.getPageIndex({ num: reference.num, gen: reference.gen })) + 1);
-      continue;
+      return (await pdf.getPageIndex({ num: reference.num, gen: reference.gen })) + 1;
     }
+    return undefined;
+  }
+  async function physicalPageFromMetadata(printed: number): Promise<number | undefined> {
+    const destination = await pdf.getDestination(`P.${printed}`);
+    const physical = await physicalPageFromDestination(destination?.[0]);
+    if (physical !== undefined) return physical;
     const firstLabel = labels?.indexOf(String(printed)) ?? -1;
     // Mixed label schemes can label unnumbered front matter by physical index.
     if (
@@ -55,30 +62,84 @@ async function extract(
       (firstLabel + 1 !== printed || physicalLabels) &&
       labels?.lastIndexOf(String(printed)) === firstLabel
     ) {
-      mapped.set(printed, firstLabel + 1);
+      return firstLabel + 1;
     }
+    return undefined;
+  }
+  async function consistentTitlePagination(): Promise<boolean> {
+    const firstRef = (await pdf.getPage(1)).ref;
+    const secondRef = (await pdf.getPage(2)).ref;
+    for (const [name, destination] of await pdf.getDestinations()) {
+      if (!/^P\.[1-9]\d*$/u.test(name)) continue;
+      const reference: unknown = destination?.[0];
+      if (name === 'P.2') {
+        if ((await physicalPageFromDestination(reference)) !== 2) return false;
+      } else if (reference === 0 || reference === 1) {
+        return false;
+      } else if (
+        reference &&
+        typeof reference === 'object' &&
+        'num' in reference &&
+        'gen' in reference
+      ) {
+        if (
+          [firstRef, secondRef].some(
+            (ref) => ref?.num === reference.num && ref?.gen === reference.gen,
+          )
+        ) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+  for (let printed = first; printed <= last; printed++) {
+    const physical = await physicalPageFromMetadata(printed);
+    if (physical !== undefined) mapped.set(printed, physical);
   }
 
   const headings = new Map<number, { physicalPage: number; layout: PageLayout } | undefined>();
+  let titleLayout: PageLayout | undefined;
   if (mapped.size < last - first + 1) {
+    const cover =
+      titleMasthead && first === 1 && !mapped.has(1) && !labels && pdf.numPages > 1
+        ? await readPageLayout(pdf, 1)
+        : undefined;
+    const title =
+      cover && titleMasthead && matchesTitleMasthead(cover, titleMasthead) ? cover : undefined;
     for (let physical = 1; physical <= pdf.numPages; physical++) {
-      const layout = await readPageLayout(pdf, physical);
+      const layout = (physical === 1 ? cover : undefined) ?? (await readPageLayout(pdf, physical));
       const printed = printedHeading(layout, heading, columns);
-      if (printed === undefined || printed < first || printed > last || mapped.has(printed))
+      if (printed === undefined) continue;
+      // Check page 2 for competing headings even when the caller only asked for page 1.
+      if (!(title && printed === 2) && (printed < first || printed > last || mapped.has(printed)))
         continue;
       headings.set(printed, headings.has(printed) ? undefined : { physicalPage: physical, layout });
+    }
+    if (
+      title &&
+      !headings.has(1) &&
+      headings.get(2)?.physicalPage === 2 &&
+      (await consistentTitlePagination())
+    ) {
+      mapped.set(1, 1);
+      titleLayout = title;
     }
   }
 
   const pages: Extract<PrintedPagesResult, { status: 'available' }>['pages'] = [];
   let previous = 0;
   for (let printedPage = first; printedPage <= last; printedPage++) {
-    const fallback = headings.get(printedPage);
-    const physicalPage = mapped.get(printedPage) ?? fallback?.physicalPage;
+    const metadataPage = mapped.get(printedPage);
+    const fallback = metadataPage === undefined ? headings.get(printedPage) : undefined;
+    const physicalPage = metadataPage ?? fallback?.physicalPage;
     if (physicalPage === undefined || physicalPage <= previous || physicalPage > pdf.numPages) {
       return { status: 'unavailable', reason: 'printed_pages_unmapped' };
     }
-    const layout = fallback?.layout ?? (await readPageLayout(pdf, physicalPage));
+    const layout =
+      fallback?.layout ??
+      (physicalPage === 1 ? titleLayout : undefined) ??
+      (await readPageLayout(pdf, physicalPage));
     const visibleHeading = fallback ? printedPage : printedHeading(layout, heading, columns);
     if (visibleHeading !== undefined && visibleHeading !== printedPage) {
       return { status: 'unavailable', reason: 'printed_pages_unmapped' };

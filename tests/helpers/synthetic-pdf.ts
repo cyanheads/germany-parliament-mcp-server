@@ -7,6 +7,8 @@ interface PdfOptions {
   destinations?: Record<string, number>;
   /** Printed numbering begins at the given physical index and printed number. */
   labels?: { index: number; firstPrinted: number };
+  /** Store numeric page indexes instead of indirect page references. */
+  numericDestinations?: boolean;
 }
 
 function literal(value: string) {
@@ -31,7 +33,10 @@ export function syntheticPdf(pages: Line[][], options: PdfOptions = {}) {
     options.destinations &&
     Object.entries(options.destinations)
       .sort(([left], [right]) => left.localeCompare(right))
-      .map(([name, index]) => `(${literal(name)}) [${pageId(index)} 0 R /Fit]`)
+      .map(([name, index]) => {
+        const page = options.numericDestinations ? String(index) : `${pageId(index)} 0 R`;
+        return `(${literal(name)}) [${page} /Fit]`;
+      })
       .join(' ');
   const names = destinations ? `/Names << /Dests << /Names [${destinations}] >> >>` : '';
   const labels = options.labels;

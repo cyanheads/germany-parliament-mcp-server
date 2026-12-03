@@ -29,7 +29,7 @@ const name = 'bundestag_get_proceeding';
 export const getProceeding = tool(name, {
   title: 'Get a German Parliamentary Proceeding',
   description:
-    'Read a DIP proceeding and page its chronological steps, optionally by chamber. Pass a step’s position ID, document kind and document ID to bundestag_get_document to read the cited printed pages.',
+    'Read a DIP proceeding and page its chronological steps, optionally by chamber. Pass a step’s id as positionId to bundestag_search_activities for its activities, or to bundestag_get_document with the document kind and ID for the cited printed pages.',
   annotations: readAnnotations,
   input: z.strictObject({
     proceedingId: dipIdReference.describe(

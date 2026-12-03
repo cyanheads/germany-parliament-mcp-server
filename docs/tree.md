@@ -1,6 +1,6 @@
 # germany-parliament-mcp-server - Directory Structure
 
-Generated on: 2026-12-02 11:39:15
+Generated on: 2026-12-03 01:07:00
 
 ```text
 germany-parliament-mcp-server/
@@ -181,6 +181,7 @@ germany-parliament-mcp-server/
 │   └── index.ts
 ├── tests/
 │   ├── helpers/
+│   │   ├── bt-paper.ts
 │   │   ├── dip.ts
 │   │   └── synthetic-pdf.ts
 │   ├── integration/
@@ -194,6 +195,7 @@ germany-parliament-mcp-server/
 │       ├── document-selectors.test.ts
 │       ├── list-reference.test.ts
 │       ├── read-documents.test.ts
+│       ├── read-paper-title-page.test.ts
 │       ├── read-proceedings.test.ts
 │       └── search.test.ts
 ├── .dockerignore

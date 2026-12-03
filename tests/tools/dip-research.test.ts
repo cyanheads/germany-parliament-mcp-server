@@ -66,18 +66,57 @@ const paper = {
   ressort: [{ titel: 'Bundesministerium der Justiz', federfuehrend: false }],
   autoren_anzahl: 18,
   autoren_anzeige: [{ id: '2134', titel: 'Martin Sichert, MdB', autor_titel: 'Martin Sichert' }],
-  fundstelle: { anlagen: 'Abschrift; Stellungnahme' },
+  fundstelle: { anlagen: 'Abschrift; Stellungnahme', verteildatum: '2025-04-09' },
 };
+
+it('preserves citation locators and the ordered proceedings debated at a step', async () => {
+  fetchDip.mockResolvedValueOnce(Response.json(proceeding)).mockResolvedValueOnce(
+    page(
+      [
+        {
+          ...position,
+          fundstelle: { frage_nummer: '96, 97', top: 25, top_zusatz: 'a' },
+          mitberaten: [
+            {
+              id: '51',
+              titel: 'Entwurf',
+              vorgangstyp: 'Gesetzgebung',
+              vorgangsposition: 'Beratung',
+            },
+            { id: '52', titel: 'Antrag', vorgangstyp: 'Antrag', vorgangsposition: 'Überweisung' },
+          ],
+        },
+      ],
+      'end',
+      1,
+    ),
+  );
+  const result = await runToolContract(getProceeding, { proceedingId: '77', limit: 1 });
+  expectJsonParity(result);
+  expect(result.structuredContent).toMatchObject({
+    positions: [
+      {
+        documentCitation: { questionNumber: '96, 97', agendaItem: 25, agendaItemSuffix: 'a' },
+        jointlyDebated: [
+          { id: '51', title: 'Entwurf', proceedingType: 'Gesetzgebung', positionName: 'Beratung' },
+          { id: '52', title: 'Antrag', proceedingType: 'Antrag', positionName: 'Überweisung' },
+        ],
+      },
+    ],
+  });
+});
 
 it('keeps raw non-page activity locators and the enclosing range', async () => {
   fetchDip
     .mockResolvedValueOnce(
-      page([{ ...speech, fundstelle: { ...speech.fundstelle, seite: 'C.4' } }], 'one', 1),
+      page([{ ...speech, fundstelle: { ...speech.fundstelle, seite: 'C.4', top: 25 } }], 'one', 1),
     )
     .mockResolvedValueOnce(page([], 'one', 1));
   const result = await runToolContract(searchActivities, { personId: '42' });
   expect(result.structuredContent).toMatchObject({
-    items: [{ documentCitation: { page: 'C.4', startPage: 27634, endPage: 27682 } }],
+    items: [
+      { documentCitation: { page: 'C.4', startPage: 27634, endPage: 27682, agendaItem: 25 } },
+    ],
   });
   expect(
     searchActivities.output.parse(result.structuredContent).items[0]?.documentCitation,
@@ -192,14 +231,13 @@ it('retains consent, links, note, archive and the exact activity count', async (
 it('exposes the same paper metadata and independent author count on search and text reads', async () => {
   fetchDip
     .mockResolvedValueOnce(page([paper], 'one', 1))
-    .mockResolvedValueOnce(page([], 'one', 1))
     .mockResolvedValueOnce(Response.json(paper))
     .mockResolvedValueOnce(Response.json({ ...paper, text: 'Frage' }));
   const expected = {
     ministries: [{ name: 'Bundesministerium der Justiz', lead: false }],
     authorPreview: [{ personId: '2134', title: 'Martin Sichert, MdB', name: 'Martin Sichert' }],
     authorCount: 18,
-    citation: { attachments: 'Abschrift; Stellungnahme' },
+    citation: { attachments: 'Abschrift; Stellungnahme', distributionDate: '2025-04-09' },
   };
   const search = await runToolContract(searchDocuments, {
     kind: 'paper',

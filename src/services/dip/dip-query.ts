@@ -45,6 +45,7 @@ const fields = {
   },
   plenarprotokoll: documents,
   aktivitaet: {
+    positionId: 'f.vorgangsposition_id',
     personId: 'f.person_id',
     personName: 'f.person',
     paperId: 'f.drucksache',
@@ -56,7 +57,7 @@ const fields = {
   person: { name: 'f.person', term: 'f.wahlperiode', role: null },
 } satisfies Record<DipListRoute, Record<string, string | null>>;
 
-const idFields = new Set(['paperId', 'protocolId', 'proceedingId', 'personId']);
+const idFields = new Set(['paperId', 'protocolId', 'proceedingId', 'personId', 'positionId']);
 
 /** Trim and canonicalize a decimal record identifier without numeric conversion. */
 export function normalizeDipId(id: string): string {

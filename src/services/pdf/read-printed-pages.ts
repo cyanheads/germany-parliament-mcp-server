@@ -44,7 +44,10 @@ function officialPdf(value: string) {
     const heading = new RegExp(
       `^(?:${reference}\\s+[–-]\\s*(?<page>[1-9]\\d*)\\s*[–-]\\s+${chamber}|${chamber}\\s+[–-]\\s*(?<otherPage>[1-9]\\d*)\\s*[–-]\\s+${reference})$`,
     );
-    return { url, heading, columns: false };
+    const titleMasthead = new RegExp(
+      `^Deutscher Bundestag ${reference}\\n${match.period}\\. Wahlperiode \\d{1,2}\\.\\d{1,2}\\.\\d{4}$`,
+    );
+    return { url, heading, columns: false, titleMasthead };
   }
   if (match.paper) {
     const revision = match.revised ? '\\s*\\(neu\\)' : '';
@@ -158,13 +161,13 @@ function runParser(request: ParserRequest, signal: AbortSignal): Promise<Printed
 }
 
 async function extractPages(
-  document: NonNullable<ReturnType<typeof officialPdf>>,
+  { url, ...parserOptions }: NonNullable<ReturnType<typeof officialPdf>>,
   first: number,
   last: number,
   deadline: AbortSignal,
 ): Promise<PrintedPagesResult> {
   try {
-    const response = await fetch(document.url, {
+    const response = await fetch(url, {
       headers: { Accept: 'application/pdf' },
       redirect: 'manual',
       signal: deadline,
@@ -185,10 +188,7 @@ async function extractPages(
     if (new TextDecoder().decode(data.subarray(0, 5)) !== '%PDF-') {
       return { status: 'unavailable', reason: 'pdf_unavailable' };
     }
-    const result = await runParser(
-      { data, first, last, heading: document.heading, columns: document.columns },
-      deadline,
-    );
+    const result = await runParser({ data, first, last, ...parserOptions }, deadline);
     deadline.throwIfAborted();
     return result;
   } catch (error) {

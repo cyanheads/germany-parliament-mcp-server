@@ -2,6 +2,10 @@
 
 import { afterEach, expect, it, vi } from 'vitest';
 import { disposePrintedPages, readPrintedPages } from '@/services/pdf/read-printed-pages.js';
+import {
+  btPaperSecondPage as pageTwo,
+  btPaperTitlePage as titlePage,
+} from '../helpers/bt-paper.js';
 import { useDip } from '../helpers/dip.js';
 import { pdfResponse, syntheticPdf } from '../helpers/synthetic-pdf.js';
 
@@ -9,7 +13,77 @@ const fetchPdf = useDip();
 afterEach(disposePrintedPages);
 const btUrl = 'https://dserver.bundestag.de/btp/20/20208.pdf';
 const brUrl = 'https://dserver.bundestag.de/brp/1050.pdf';
+const btPaperUrl = 'https://dserver.bundestag.de/btd/20/068/2006875.pdf';
 const pdfByteLimit = 16 * 1024 * 1024;
+
+it('retains a paper label for printed page 1 even when the cover carries the same masthead', async () => {
+  fetchPdf.mockResolvedValueOnce(
+    pdfResponse(syntheticPdf([titlePage, ['Bill']], { labels: { index: 1, firstPrinted: 1 } })),
+  );
+  await expect(read(btPaperUrl, 1)).resolves.toEqual({
+    status: 'available',
+    pages: [{ printedPage: 1, physicalPage: 2, text: 'Bill' }],
+  });
+});
+
+it.each([1, 2])('reads a Bundestag title page in the printed range 1–%i', async (last) => {
+  fetchPdf.mockResolvedValueOnce(pdfResponse(syntheticPdf([titlePage, pageTwo])));
+  const first = { printedPage: 1, physicalPage: 1, text: expect.stringContaining('Gesetzentwurf') };
+  const second = { printedPage: 2, physicalPage: 2, text: expect.stringContaining('Begruendung') };
+  await expect(read(btPaperUrl, 1, last)).resolves.toMatchObject({
+    status: 'available',
+    pages: last === 1 ? [first] : [first, second],
+  });
+});
+
+it.each([
+  ['unknown cover', [['Cover'], pageTwo], {}],
+  [
+    'another paper',
+    [
+      [titlePage[0]!, { text: 'Drucksache 20/7619', x: 420, y: 746 }, ...titlePage.slice(2)],
+      pageTwo,
+    ],
+    {},
+  ],
+  ['shifted page 2', [titlePage, ['Front matter'], pageTwo], {}],
+  ['repeated page 2', [titlePage, pageTwo, pageTwo], {}],
+  [
+    'page 2 destination at a different index',
+    [titlePage, pageTwo, ['Extra']],
+    { destinations: { 'P.2': 2 } },
+  ],
+  [
+    'a correct page 2 destination with a contradictory page 2 label',
+    [titlePage, pageTwo, ['Extra']],
+    { destinations: { 'P.2': 1 }, labels: { index: 2, firstPrinted: 2 } },
+  ],
+  [
+    'a named destination claiming the cover as another printed page',
+    [titlePage, pageTwo],
+    { destinations: { 'P.7': 0 } },
+  ],
+  [
+    'a numeric destination claiming the second page as another printed page',
+    [titlePage, pageTwo],
+    { destinations: { 'P.7': 1 }, numericDestinations: true },
+  ],
+  ['an explicitly labeled cover', [titlePage, pageTwo], { labels: { index: 1, firstPrinted: 2 } }],
+  ['missing corroborating page', [titlePage], {}],
+] as const)('keeps printed page 1 unmapped with %s', async (_scenario, pages, options) => {
+  fetchPdf.mockResolvedValueOnce(
+    pdfResponse(
+      syntheticPdf(
+        pages.map((page) => [...page]),
+        options,
+      ),
+    ),
+  );
+  await expect(read(btPaperUrl, 1)).resolves.toEqual({
+    status: 'unavailable',
+    reason: 'printed_pages_unmapped',
+  });
+});
 
 it('rejects a declared oversized PDF without waiting for its body', async () => {
   const cancel = vi.fn();

@@ -12,9 +12,12 @@ import {
 } from './citation.js';
 import {
   identitySchema,
+  linkedProceedingSchema,
   originatorSchema,
+  projectLinkedProceeding,
   projectOriginator,
   rawIdentitySchema,
+  rawLinkedProceedingSchema,
   rawOriginatorSchema,
 } from './record-fields.js';
 
@@ -33,8 +36,22 @@ export const positionSchema = identitySchema
       .int()
       .nonnegative()
       .optional()
-      .describe('Total activities attached to the step, as reported by DIP.'),
+      .describe(
+        'Total activities attached to the step, as reported by DIP. Pass the step id as positionId to bundestag_search_activities.',
+      ),
     originators: z.array(originatorSchema).optional().describe('Corporate originators.'),
+    jointlyDebated: z
+      .array(
+        linkedProceedingSchema
+          .extend({
+            positionName: z.string().describe('DIP name of the jointly debated step.'),
+          })
+          .describe('A proceeding and its step debated alongside this one.'),
+      )
+      .optional()
+      .describe(
+        'Proceedings debated alongside this step, in source order. Pass an id to bundestag_get_proceeding.',
+      ),
     referrals: z
       .array(
         z
@@ -84,6 +101,7 @@ const rawPositionSchema = rawIdentitySchema.extend({
   nachtrag: z.boolean().nullish(),
   aktivitaet_anzahl: z.number().int().nonnegative().nullish(),
   urheber: z.array(rawOriginatorSchema).nullish(),
+  mitberaten: z.array(rawLinkedProceedingSchema.extend({ vorgangsposition: z.string() })).nullish(),
   ueberweisung: z
     .array(
       z.object({
@@ -126,6 +144,10 @@ function projectPosition(raw: z.infer<typeof rawPositionSchema>): z.infer<typeof
     supplement: raw.nachtrag ?? undefined,
     activityCount: raw.aktivitaet_anzahl ?? undefined,
     originators: raw.urheber?.map(projectOriginator),
+    jointlyDebated: raw.mitberaten?.map((entry) => ({
+      ...projectLinkedProceeding(entry),
+      positionName: entry.vorgangsposition,
+    })),
     referrals: raw.ueberweisung?.map((entry) => ({
       committee: entry.ausschuss ?? undefined,
       committeeCode: entry.ausschuss_kuerzel ?? undefined,

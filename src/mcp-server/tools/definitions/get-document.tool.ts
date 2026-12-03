@@ -57,7 +57,7 @@ const unavailableGuidance = {
   pdf_timed_out: 'Retry the request, or open the official PDF link.',
   pdf_busy: 'Retry after the current PDF reads finish, or open the official PDF link.',
   printed_pages_unmapped:
-    'Open the official PDF link. The requested printed pages could not be matched reliably to PDF pages, for example when printed numbers are repeated.',
+    'Open the official PDF link. Missing or repeated printed page numbers can prevent a reliable match to PDF pages.',
   pdf_text_unavailable:
     'Open the official PDF link. One or more requested pages have no extractable text.',
 } as const;
@@ -95,7 +95,7 @@ export const getDocument = tool(name, {
       'Positive decimal DIP ID from bundestag_search_documents or a step citation. Omit documentNumber and term when using an ID.',
     ),
     documentNumber: optionalText(
-      'Published number with source prefixes and suffixes. Supply chamber for an unqualified number, or use a designation such as BT-Drucksache 20/6875 or BR-PlPr. 1050.',
+      'Published number with source prefixes and suffixes. Accepts Drucksache, Drs., Plenarprotokoll and PlPr. Supply chamber or qualify the designation with BT- or BR-.',
     ),
     chamber,
     term,
@@ -342,6 +342,23 @@ export const getDocument = tool(name, {
         throw ctx.fail('dip_invalid_response', 'DIP returned the wrong document kind.', {
           documentId,
         });
+      if (document && expectedPublisher && document.publisher !== expectedPublisher) {
+        const { publisher } = document;
+        throw ctx.fail(
+          'invalid_reference',
+          `DIP lists "${publisher}" as the publisher of document ${documentId}. The supplied chamber is ${expectedPublisher}.`,
+          {
+            documentId,
+            publisher,
+            recovery: {
+              hint:
+                publisher === 'BT' || publisher === 'BR'
+                  ? `Retry with the same documentId and chamber: "${publisher}".`
+                  : 'Retry with the same documentId and omit chamber.',
+            },
+          },
+        );
+      }
     } else {
       const matches = await service.findDistinctMatches(
         {
@@ -367,7 +384,7 @@ export const getDocument = tool(name, {
       document = matches[0];
     }
 
-    if (!document || (expectedPublisher && document.publisher !== expectedPublisher)) {
+    if (!document) {
       return {
         ...credit,
         found: false,

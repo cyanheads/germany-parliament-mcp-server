@@ -34,7 +34,7 @@ export const searchDocuments = tool('bundestag_search_documents', {
       term,
       chamber,
       documentNumber: optionalText(
-        'Published reference including source suffixes, such as BT-Drucksache 20/6875, 20/1234 or 1050.',
+        'Published number with source prefixes and suffixes. Accepts Drucksache, Drs., Plenarprotokoll and PlPr. with an optional BT- or BR- qualifier. Search with or without chamber.',
       ),
       proceedingId: optionalField(dipId).describe(
         'Only documents cited by positions of this proceeding.',

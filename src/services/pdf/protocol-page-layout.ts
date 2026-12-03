@@ -86,6 +86,17 @@ export function printedHeading(
   return undefined;
 }
 
+/** Match the paper identity and electoral term in the first two title-page baselines. */
+export function matchesTitleMasthead(layout: PageLayout, masthead: RegExp): boolean {
+  return masthead.test(
+    lines(layout.fragments.filter((fragment) => fragment.y < layout.height * 0.12))
+      .map((line) => lineText(line.fragments))
+      .filter(Boolean)
+      .slice(0, 2)
+      .join('\n'),
+  );
+}
+
 /** Read the page top to bottom, completing each left column before the right column. */
 export function pageText(layout: PageLayout, columns: boolean): string {
   if (!columns) return renderedLines(layout.fragments);

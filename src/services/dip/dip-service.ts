@@ -56,6 +56,7 @@ interface ListResult<T> {
 
 interface Scan {
   count?: number;
+  countChanged?: boolean;
   cursor?: string;
   done: boolean;
   index: number;
@@ -283,7 +284,14 @@ class DipService {
       );
       pages++;
       scan.count ??= page.numFound;
-      scan.done = scan.cursor === page.cursor;
+      if (scan.count !== page.numFound) scan.countChanged = true;
+      // Native rows count one-for-one. Keep consuming this page even after its source is exhausted.
+      scan.done =
+        scan.cursor === page.cursor ||
+        (!joining &&
+          !match &&
+          !scan.countChanged &&
+          progress.matched + page.documents.length === page.numFound);
       scan.cursor = page.cursor;
       scan.rows = page.documents;
       scan.index = 0;

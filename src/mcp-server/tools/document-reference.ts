@@ -10,13 +10,13 @@ export function documentReference(
   number: string | undefined,
 ) {
   const prefix = number?.match(
-    /^(?:(BT|BR)\s*-\s*(Drs|PlPr)\.?\s+|(?:(BT|BR)\s*-\s*)?Drucksache\s+)/i,
+    /^(?:(BT|BR)\s*-\s*)?(Drucksache|Plenarprotokoll|Drs\.?|PlPr\.?)\s+/i,
   );
   if (!prefix || !number) return { chamber: publisher, documentNumber: number };
-  const qualifier = prefix[1] ?? prefix[3];
+  const [, qualifier, designation] = prefix;
   const derived =
     qualifier === undefined ? publisher : qualifier.toUpperCase() === 'BT' ? 'BT' : 'BR';
-  const derivedKind = prefix[2]?.toLowerCase() === 'plpr' ? 'protocol' : 'paper';
+  const derivedKind = designation?.toLowerCase().startsWith('pl') ? 'protocol' : 'paper';
   if (derivedKind !== kind || (publisher && derived !== publisher))
     throw dipError(
       'invalid_reference',

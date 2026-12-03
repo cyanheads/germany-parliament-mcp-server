@@ -58,6 +58,20 @@ function read(input: Parameters<typeof runToolContract<typeof getProceeding>>[1]
   return runToolContract(getProceeding, input);
 }
 
+it('keeps a buffered native result until its final row is emitted', async () => {
+  fetchDip
+    .mockResolvedValueOnce(Response.json(proceeding))
+    .mockResolvedValueOnce(page([step, { ...step, id: '701' }], 'next', 2))
+    .mockResolvedValueOnce(Response.json(proceeding));
+  const first = await read({ proceedingId: '404', limit: 1 });
+  expectJsonParity(first);
+  expect(first.structuredContent).toMatchObject({ positions: [{ id: '700' }], totalCount: 2 });
+  const last = await read({ proceedingId: '404', limit: 1, cursor: continuation(first) });
+  expectJsonParity(last);
+  expect(last.structuredContent).toMatchObject({ positions: [{ id: '701' }], matchedSoFar: 2 });
+  expect(last.structuredContent).not.toHaveProperty('nextCursor');
+});
+
 it('keeps DIP order across pages, including same-date, supplement and uncited steps', async () => {
   const uncited = {
     id: '699',
@@ -75,8 +89,7 @@ it('keeps DIP order across pages, including same-date, supplement and uncited st
     .mockResolvedValueOnce(Response.json(proceeding))
     .mockResolvedValueOnce(
       page([{ ...uncited, id: '701', zuordnung: 'BV', nachtrag: true }], 'end', 3),
-    )
-    .mockResolvedValueOnce(page([], 'end', 3));
+    );
 
   const first = await read({ proceedingId: ' 00404 ', limit: 1 });
   expectJsonParity(first);
@@ -136,7 +149,8 @@ it('keeps DIP order across pages, including same-date, supplement and uncited st
   });
   expect(second.structuredContent).not.toHaveProperty('nextCursor');
   expect(text(second)).not.toContain('documentCitation');
-  for (const index of [1, 3, 4]) {
+  expect(fetchDip).toHaveBeenCalledTimes(4);
+  for (const index of [1, 3]) {
     const url = fetchDip.mock.calls[index]?.[0];
     expect(url?.pathname).toBe('/api/v1/vorgangsposition');
     expect(url?.searchParams.get('f.vorgang')).toBe('404');

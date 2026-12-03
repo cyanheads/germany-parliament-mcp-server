@@ -23,7 +23,7 @@ export const searchPersons = tool('bundestag_search_persons', {
       term,
       name: personName,
       role: optionalText(
-        'Exact German function or qualifier, such as MdB. A term limits nested roles to that term and filters main-record matches by person coverage. DIP does not date the main-record function by term.',
+        'Whole German function or qualifier, such as MdB, matched case-insensitively. A term limits nested roles to that term and filters main-record matches by person coverage. DIP does not date the main-record function by term.',
       ),
       ...pageInput,
     })
@@ -36,7 +36,10 @@ export const searchPersons = tool('bundestag_search_persons', {
   }),
   errors: [...listErrors],
   async handler({ limit, cursor, ...filters }, ctx) {
-    const { role, term } = filters;
+    const { term } = filters;
+    const role = filters.role?.toLocaleLowerCase('de');
+    const matchesRole = (value: string | undefined) =>
+      value !== undefined && value.toLocaleLowerCase('de') === role;
     const page = await getDipService().list<z.infer<typeof personSchema>>(
       {
         tool: 'bundestag_search_persons',
@@ -47,11 +50,11 @@ export const searchPersons = tool('bundestag_search_persons', {
         cursor,
         ...(role && {
           match: (row) =>
-            row.functions?.includes(role) === true ||
-            row.functionQualifiers?.includes(role) === true ||
+            row.functions?.some(matchesRole) === true ||
+            row.functionQualifiers?.some(matchesRole) === true ||
             row.roles?.some(
               (entry) =>
-                (entry.function === role || entry.functionQualifier === role) &&
+                (matchesRole(entry.function) || matchesRole(entry.functionQualifier)) &&
                 (term === undefined || entry.terms?.includes(term)),
             ) === true,
         }),

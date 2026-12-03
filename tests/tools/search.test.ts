@@ -38,9 +38,7 @@ function proceeding(id: string) {
 
 describe('proceeding search', () => {
   it('maps the full filter set and preserves nested promulgation metadata', async () => {
-    fetchDip
-      .mockResolvedValueOnce(page([proceeding('41')], 'one', 1))
-      .mockResolvedValueOnce(page([], 'one', 1));
+    fetchDip.mockResolvedValueOnce(page([proceeding('41')], 'one', 1));
     const result = await runToolContract(searchProceedings, {
       term: 21,
       proceedingType: 'Gesetzgebung',
@@ -74,7 +72,8 @@ describe('proceeding search', () => {
       ],
     });
     expectJsonParity(result);
-    const [initial, terminal] = fetchDip.mock.calls.map(([url]) => url);
+    expect(fetchDip).toHaveBeenCalledTimes(1);
+    const [initial] = fetchDip.mock.calls.map(([url]) => url);
     expect(initial?.pathname).toBe('/api/v1/vorgang');
     const expected = {
       'f.wahlperiode': '21',
@@ -93,17 +92,11 @@ describe('proceeding search', () => {
       'f.verkuendung_fundstelle': 'BGBl. 2025 I Nr. 12',
     };
     expect(Object.fromEntries(initial?.searchParams ?? [])).toEqual(expected);
-    expect(Object.fromEntries(terminal?.searchParams ?? [])).toEqual({
-      ...expected,
-      cursor: 'one',
-    });
     expect(result.structuredContent).not.toHaveProperty('nextCursor');
   });
 
   it('returns recovery guidance on a confirmed empty search', async () => {
-    fetchDip
-      .mockResolvedValueOnce(page([], 'empty', 0))
-      .mockResolvedValueOnce(page([], 'empty', 0));
+    fetchDip.mockResolvedValueOnce(page([], 'empty', 0));
     const result = await runToolContract(searchProceedings, { dateFrom: '', title: 'Wasser' });
     expect(result.structuredContent).toMatchObject({
       items: [],
@@ -137,6 +130,66 @@ describe('proceeding search', () => {
 });
 
 describe('person search', () => {
+  it.each(['Präsidentin', 'präsidentin'])(
+    'matches full German role %s across main and term-specific fields',
+    async (role) => {
+      const person = { titel: 'Dr. Anna Schmidt', nachname: 'Schmidt', wahlperiode: [20, 21] };
+      fetchDip
+        .mockResolvedValueOnce(
+          page(
+            [
+              { ...person, id: '1', funktion: ['Präsidentin'] },
+              { ...person, id: '2', funktionszusatz: ['Präsidentin'] },
+              { ...person, id: '3', funktion: ['Prasidentin'] },
+              { ...person, id: '4', funktion: ['Erste Präsidentin'] },
+            ],
+            'next',
+            7,
+          ),
+        )
+        .mockResolvedValueOnce(
+          page(
+            [
+              {
+                ...person,
+                id: '5',
+                person_roles: [{ funktion: 'Präsidentin', wahlperiode_nummer: [21] }],
+              },
+              {
+                ...person,
+                id: '6',
+                person_roles: [{ funktionszusatz: 'Präsidentin', wahlperiode_nummer: [21] }],
+              },
+              {
+                ...person,
+                id: '7',
+                person_roles: [
+                  { funktion: 'Präsidentin', wahlperiode_nummer: [20] },
+                  { funktionszusatz: 'Stellvertretung', wahlperiode_nummer: [21] },
+                ],
+              },
+            ],
+            'last',
+            7,
+          ),
+        )
+        .mockResolvedValueOnce(page([], 'last', 7));
+      const result = await runToolContract(searchPersons, { name: 'Schmidt', term: 21, role });
+      expect(result.structuredContent).toMatchObject({
+        totalCount: 4,
+        candidateCount: 7,
+        effectiveFilters: { role },
+        items: [
+          { id: '1', functions: ['Präsidentin'] },
+          { id: '2', functionQualifiers: ['Präsidentin'] },
+          { id: '5', roles: [{ function: 'Präsidentin' }] },
+          { id: '6', roles: [{ functionQualifier: 'Präsidentin' }] },
+        ],
+      });
+      expectJsonParity(result);
+    },
+  );
+
   it('matches role and term on the same role, keeping roles aligned after another source page', async () => {
     const person = {
       titel: 'Dr. Anna Schmidt',
@@ -552,6 +605,135 @@ describe('document search', () => {
 });
 
 describe('activity search', () => {
+  function activity(id: string, type = 'Rede') {
+    return {
+      id,
+      titel: 'Parlamentarische Aktivität',
+      aktivitaetsart: type,
+      datum: date,
+      aktualisiert: updatedAt,
+      wahlperiode: 21,
+    };
+  }
+
+  it.each(['Rede', 'rede'])(
+    'matches whole activity type %s and preserves source case',
+    async (activityType) => {
+      fetchDip
+        .mockResolvedValueOnce(page([activity('1', 'Schriftliche Rede'), activity('2')], 'last', 2))
+        .mockResolvedValueOnce(page([], 'last', 2));
+      const result = await runToolContract(searchActivities, { personId: '42', activityType });
+      expect(result.structuredContent).toMatchObject({
+        totalCount: 1,
+        candidateCount: 2,
+        effectiveFilters: { activityType },
+        items: [{ id: '2', activityType: 'Rede' }],
+      });
+      expectJsonParity(result);
+    },
+  );
+
+  it('selects a step alone and binds its continuation to the same filters', async () => {
+    fetchDip
+      .mockResolvedValueOnce(page([activity('1'), activity('2')], 'next', 3))
+      .mockResolvedValueOnce(page([activity('3')], 'last', 3));
+    const filters = { positionId: ' 00639200 ' };
+    const first = await runToolContract(searchActivities, { ...filters, limit: 1 });
+    expect(first.structuredContent).toMatchObject({
+      totalCount: 3,
+      effectiveFilters: { positionId: '639200' },
+      items: [{ id: '1' }],
+    });
+    expect(first.structuredContent).not.toHaveProperty('proceedingFound');
+    expectJsonParity(first);
+    const cursor = continuation(first);
+    const last = await runToolContract(searchActivities, { ...filters, cursor });
+    expect(last.structuredContent).toMatchObject({
+      totalCount: 3,
+      matchedSoFar: 3,
+      items: [{ id: '2' }, { id: '3' }],
+    });
+    expect(last.structuredContent).not.toHaveProperty('nextCursor');
+    expectJsonParity(last);
+    for (const args of [{ positionId: '639212' }, { ...filters, personId: '42' }]) {
+      const wrong = await runToolContract(searchActivities, { ...args, cursor });
+      expect(wrong.structuredContent).toMatchObject({
+        error: { code: Code.InvalidParams, data: { reason: 'invalid_cursor' } },
+      });
+      expect(text(wrong)).toContain('Restart the same tool without its cursor');
+    }
+    expect(fetchDip.mock.calls.map(([url]) => Object.fromEntries(url.searchParams))).toEqual([
+      { 'f.vorgangsposition_id': '639200' },
+      { 'f.vorgangsposition_id': '639200', cursor: 'next' },
+    ]);
+  });
+
+  it('intersects the step, person, document, term, date and activity type', async () => {
+    fetchDip
+      .mockResolvedValueOnce(page([activity('1', 'Erwiderung'), activity('2')], 'last', 2))
+      .mockResolvedValueOnce(page([], 'last', 2));
+    const result = await runToolContract(searchActivities, {
+      positionId: '639200',
+      personName: 'Schmidt, Anna',
+      documentKind: 'protocol',
+      documentId: '5590',
+      term: 21,
+      dateFrom: date,
+      dateTo: date,
+      activityType: 'rede',
+    });
+    expect(result.structuredContent).toMatchObject({
+      totalCount: 1,
+      candidateCount: 2,
+      items: [{ id: '2' }],
+    });
+    expectJsonParity(result);
+    expect(Object.fromEntries(fetchDip.mock.calls[0]?.[0].searchParams ?? [])).toEqual({
+      'f.vorgangsposition_id': '639200',
+      'f.person': 'Schmidt Anna',
+      'f.plenarprotokoll': '5590',
+      'f.wahlperiode': '21',
+      'f.datum.start': date,
+      'f.datum.end': date,
+    });
+  });
+
+  it('returns guidance for an unknown step', async () => {
+    fetchDip.mockResolvedValueOnce(page([], 'last', 0));
+    const result = await runToolContract(searchActivities, { positionId: '999999999' });
+    expect(result.structuredContent).toMatchObject({
+      totalCount: 0,
+      items: [],
+      guidance: expect.stringContaining('step'),
+    });
+    expectJsonParity(result);
+  });
+
+  it('caps the step page and leaves remaining activities available', async () => {
+    const rows = Array.from({ length: 101 }, (_, index) => activity(String(index + 1)));
+    fetchDip
+      .mockResolvedValueOnce(page(rows.slice(0, 100), 'next', 101))
+      .mockResolvedValueOnce(page(rows.slice(100), 'last', 101));
+    const result = await runToolContract(searchActivities, { positionId: '639200', limit: 999 });
+    expect(result.structuredContent).toMatchObject({
+      returnedCount: 100,
+      totalCount: 101,
+      nextCursor: expect.any(String),
+    });
+    expect(text(result)).toContain('Each response is limited to 100 rows.');
+    expectJsonParity(result);
+    const last = await runToolContract(searchActivities, {
+      positionId: '639200',
+      cursor: continuation(result),
+    });
+    expect(last.structuredContent).toMatchObject({
+      matchedSoFar: 101,
+      items: [{ id: '101' }],
+    });
+    expect(last.structuredContent).not.toHaveProperty('nextCursor');
+    expectJsonParity(last);
+  });
+
   it('keeps printed page and filtered counts while deduplicating activity IDs across position batches', async () => {
     const speech = (id: string) => ({
       id,
@@ -676,17 +858,41 @@ describe('activity search', () => {
     expect(fetchDip.mock.calls[0]?.[0].searchParams.get('f.person')).toBe('Schmidt Anna');
   });
 
-  it.each([{}, { personId: '1', personName: 'Schmidt' }, { personId: '0' }])(
-    'rejects invalid scope %j',
-    async (input) => {
-      const result = await runToolContract(searchActivities, input);
-      expect(result).toMatchObject({
-        isError: true,
-        structuredContent: { error: { code: Code.InvalidParams } },
-      });
-      expect(fetchDip).not.toHaveBeenCalled();
-    },
-  );
+  it.each([
+    {},
+    { personId: '1', personName: 'Schmidt' },
+    { personId: '0' },
+    { positionId: '0' },
+    { positionId: '639200', documentId: '5590' },
+  ])('rejects invalid scope %j', async (input) => {
+    const result = await runToolContract(searchActivities, input);
+    expect(result).toMatchObject({
+      isError: true,
+      structuredContent: { error: { code: Code.InvalidParams } },
+    });
+    expect(fetchDip).not.toHaveBeenCalled();
+  });
+
+  it('requires a choice between a step and a whole proceeding', async () => {
+    const result = await runToolContract(searchActivities, {
+      positionId: '639200',
+      proceedingId: '298723',
+    });
+    expect(result).toMatchObject({
+      isError: true,
+      structuredContent: {
+        error: {
+          code: Code.InvalidParams,
+          data: {
+            reason: 'invalid_arguments',
+            recovery: { hint: 'Supply either proceedingId or positionId.' },
+          },
+        },
+      },
+    });
+    expect(text(result)).toContain('Supply either proceedingId or positionId.');
+    expect(fetchDip).not.toHaveBeenCalled();
+  });
 });
 
 describe('search continuations', () => {
@@ -772,6 +978,29 @@ describe('search continuations', () => {
       expectJsonParity(second);
     },
   );
+
+  it('keeps following native cursors once DIP totals have changed during the scan', async () => {
+    fetchDip
+      .mockResolvedValueOnce(page([proceeding('41')], 'first', 3))
+      .mockResolvedValueOnce(page([proceeding('42')], 'second', 4))
+      .mockResolvedValueOnce(page([proceeding('43')], 'third', 3))
+      .mockResolvedValueOnce(page([proceeding('44')], 'last', 4))
+      .mockResolvedValueOnce(page([], 'last', 4));
+    const first = await runToolContract(searchProceedings, { title: 'Wasser', limit: 3 });
+    expectJsonParity(first);
+    expect(first.structuredContent).toMatchObject({ matchedSoFar: 3, returnedCount: 3 });
+    const next = await runToolContract(searchProceedings, {
+      title: 'Wasser',
+      cursor: continuation(first),
+    });
+    expectJsonParity(next);
+    expect(next.structuredContent).toMatchObject({
+      items: [{ id: '44' }],
+      matchedSoFar: 4,
+      returnedCount: 1,
+    });
+    expect(next.structuredContent).not.toHaveProperty('nextCursor');
+  });
 
   it('replays buffered rows and rejects a different caller, tool, filter, or expired cursor', async () => {
     fetchDip.mockResolvedValueOnce(

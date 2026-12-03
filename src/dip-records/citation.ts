@@ -17,6 +17,13 @@ export const citationSchema = z.object({
   documentNumber: z.string().optional().describe('Document number as published by DIP.'),
   designation: z.string().optional().describe('Publisher-qualified parliamentary citation.'),
   date: z.string().optional().describe('Document date.'),
+  distributionDate: z.string().optional().describe('Date the document was distributed.'),
+  questionNumber: z
+    .string()
+    .optional()
+    .describe('Question number or numbers within the cited document, as printed.'),
+  agendaItem: z.number().int().optional().describe('Agenda item number in the sitting.'),
+  agendaItemSuffix: z.string().optional().describe('Supplement to the agenda item number.'),
   pdfUrl: z
     .string()
     .optional()
@@ -35,6 +42,10 @@ export const rawCitationSchema = z.object({
   herausgeber: z.string().nullish(),
   dokumentnummer: z.string().nullish(),
   datum: z.string().nullish(),
+  verteildatum: z.string().nullish(),
+  frage_nummer: z.string().nullish(),
+  top: z.number().int().nullish(),
+  top_zusatz: z.string().nullish(),
   pdf_url: z.string().nullish(),
   xml_url: z.string().nullish(),
   seite: z.string().nullish(),
@@ -78,6 +89,10 @@ export function projectCitation(
         ? documentDesignation(raw.herausgeber, kind, raw.dokumentnummer)
         : undefined,
     date: raw.datum ?? undefined,
+    distributionDate: raw.verteildatum ?? undefined,
+    questionNumber: raw.frage_nummer ?? undefined,
+    agendaItem: raw.top ?? undefined,
+    agendaItemSuffix: raw.top_zusatz ?? undefined,
     pdfUrl: raw.pdf_url ?? undefined,
     xmlUrl: raw.xml_url ?? undefined,
     page: raw.seite ?? undefined,
