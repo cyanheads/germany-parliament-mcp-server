@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "germany-parliament-mcp-server",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Track German Bundestag and Bundesrat proceedings, read printed papers and plenary protocols, and find people and their speeches, questions, and other parliamentary activities via MCP. STDIO or Streamable HTTP.",
   "author": {
     "name": "cyanheads",

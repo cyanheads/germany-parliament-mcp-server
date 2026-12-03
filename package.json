@@ -1,6 +1,6 @@
 {
   "name": "@cyanheads/germany-parliament-mcp-server",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "mcpName": "io.github.cyanheads/germany-parliament-mcp-server",
   "description": "Track German Bundestag and Bundesrat proceedings, read printed papers and plenary protocols, and find people and their speeches, questions, and other parliamentary activities via MCP. STDIO or Streamable HTTP.",
   "type": "module",

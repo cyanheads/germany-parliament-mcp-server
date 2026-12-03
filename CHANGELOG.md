@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.2.2](changelog/0.2.x/0.2.2.md) — 2026-12-03
+
+Optional BUNDESTAG_CHALLENGE_SOLVER_URL clears DIP's bot challenge on networks that get it on every request. Redirects and unexpected statuses now report as dip_invalid_response.
+
 ## [0.2.1](changelog/0.2.x/0.2.1.md) — 2026-12-02
 
 Find activities for a debate step, follow citation locators, and read verified Bundestag paper title pages.
