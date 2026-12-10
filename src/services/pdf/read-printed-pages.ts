@@ -22,8 +22,40 @@ export type PrintedPagesResult =
     };
 
 const pdfUrlShape =
-  /^https:\/\/dserver\.bundestag\.de\/(?<path>btp\/\d+\/\d+|brp\/(?<sitting>\d+)|btd\/(?<period>\d+)\/\d+\/\d+|brd\/\d{4}\/(?<paper>\d+)-(?<year>\d{2})(?<revised>\(neu\))?)\.pdf(?:#[^\s]*)?$/;
+  /^https:\/\/dserver\.bundestag\.de\/(?<path>btp\/\d+\/\d+|brp\/(?<sitting>\d+)|btd\/(?<period>\d+)\/\d+\/\d+|brd\/\d{4}\/(?<brPaper>[^/#?]+))\.pdf(?:#[^\s]*)?$/;
 const bundestagHeading = /^Deutscher Bundestag\s*[–-]\s*\d+\. Wahlperiode\s*[–-]\s*\d+\. Sitzung\b/;
+
+function numberedPaperHeading(reference: string, capture = true) {
+  const page = '[1-9]\\d*';
+  return `(?:${reference}\\s+[–-]\\s*${capture ? `(?<page>${page})` : page}\\s*[–-]|[–-]\\s*${capture ? `(?<otherPage>${page})` : page}\\s*[–-]\\s+${reference})`;
+}
+
+const bundesratNumberedHeading = numberedPaperHeading(
+  '(?:zu(?:\\s*\\(\\d+\\))?\\s+)?(?:Drucksache\\s*|Empfehlungen,\\s*)\\d+(?:\\s*/\\s*\\d+)?\\s*/\\s*\\d{2}(?:\\s*\\(Beschluss\\)(?:\\s*\\(\\d+\\))?)?(?:\\s*\\(neu\\))?',
+);
+
+/** Derive the complete running-header identity from a DIP Bundesrat filename. */
+function bundesratPaperReference(filename: string) {
+  const parts =
+    /^(?<number>\d+(?:-\d+)?-\d{2}|D\d+(?:\+\d+)?\+\d{2})(?<decision>B(?:\((?<decisionNumber>\d+)\))?)?(?<supplement>\(zu(?<supplementNumber>\d*)\))?(?<revised>\(neu\))?$/.exec(
+      filename,
+    )?.groups;
+  if (!parts?.number) return;
+  const numbers = parts.number.replace(/^D/, '').split(/[-+]/);
+  // Keep both digits of the year. The other components are printed without padding.
+  const number = numbers
+    .map((part, index) => (index === numbers.length - 1 ? part : part.replace(/^0+(?=\d)/, '')))
+    .join('\\s*/\\s*');
+  const prefix = numbers.length === 3 ? '(?:Drucksache\\s*|Empfehlungen,\\s*)' : 'Drucksache\\s*';
+  let supplement = '';
+  if (parts.supplement) {
+    supplement = parts.supplementNumber ? `zu\\s*\\(${parts.supplementNumber}\\)\\s+` : 'zu\\s+';
+  }
+  const decision = parts.decision ? '\\s*\\(Beschluss\\)' : '';
+  const decisionNumber = parts.decisionNumber ? `\\s*\\(${parts.decisionNumber}\\)` : '';
+  const revised = parts.revised ? '\\s*\\(neu\\)' : '';
+  return `${supplement}${prefix}${number}${decision}${decisionNumber}${revised}`;
+}
 
 function officialPdf(value: string) {
   const match = pdfUrlShape.exec(value)?.groups;
@@ -49,13 +81,17 @@ function officialPdf(value: string) {
     );
     return { url, heading, columns: false, titleMasthead };
   }
-  if (match.paper) {
-    const revision = match.revised ? '\\s*\\(neu\\)' : '';
-    const reference = `Drucksache\\s+${Number(match.paper)}\\s*/\\s*${match.year}${revision}`;
-    const heading = new RegExp(
-      `^(?:${reference}\\s+[–-]\\s*(?<page>[1-9]\\d*)\\s*[–-]|[–-]\\s*(?<otherPage>[1-9]\\d*)\\s*[–-]\\s+${reference})$`,
-    );
-    return { url, heading, columns: false };
+  if (match.brPaper) {
+    const reference = bundesratPaperReference(match.brPaper);
+    if (!reference) return;
+    return {
+      url,
+      heading: new RegExp(`^${numberedPaperHeading(reference)}$`),
+      conflictingHeading: new RegExp(
+        `^(?!${numberedPaperHeading(reference, false)}$)${bundesratNumberedHeading}$`,
+      ),
+      columns: false,
+    };
   }
   return { url, heading: bundestagHeading, columns: true };
 }

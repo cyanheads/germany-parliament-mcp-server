@@ -21,13 +21,14 @@ export type ParserRequest = {
   first: number;
   last: number;
   heading: RegExp;
+  conflictingHeading?: RegExp;
   columns: boolean;
   titleMasthead?: RegExp;
 };
 
 async function extract(
   pdf: PdfDocument,
-  { first, last, heading, columns, titleMasthead }: Omit<ParserRequest, 'data'>,
+  { first, last, heading, conflictingHeading, columns, titleMasthead }: Omit<ParserRequest, 'data'>,
 ): Promise<PrintedPagesResult> {
   if (last - first >= pdf.numPages) {
     return { status: 'unavailable', reason: 'printed_pages_unmapped' };
@@ -141,7 +142,10 @@ async function extract(
       (physicalPage === 1 ? titleLayout : undefined) ??
       (await readPageLayout(pdf, physicalPage));
     const visibleHeading = fallback ? printedPage : printedHeading(layout, heading, columns);
-    if (visibleHeading !== undefined && visibleHeading !== printedPage) {
+    if (
+      (visibleHeading !== undefined && visibleHeading !== printedPage) ||
+      (conflictingHeading && printedHeading(layout, conflictingHeading, false) !== undefined)
+    ) {
       return { status: 'unavailable', reason: 'printed_pages_unmapped' };
     }
     const text = pageText(layout, columns);

@@ -302,6 +302,73 @@ it('rejects a paper header naming a different paper', async () => {
   });
 });
 
+it.each([
+  ['0129-25', 'Drucksache 129/25'],
+  ['0367-23B', 'Drucksache 367/23 (Beschluss)'],
+  ['0623-24B(neu)', 'Drucksache 623/24 (Beschluss) (neu)'],
+  ['0702-26(zu)', 'zu Drucksache 702/26'],
+  ['0053-24B(zu)', 'zu Drucksache 53/24 (Beschluss)'],
+  ['0092-1-24', 'Empfehlungen, 92/1/24'],
+  ['0092-2-24', 'Drucksache 92/2/24'],
+  ['0365-1-26(zu)', 'zu Drucksache 365/1/26'],
+  ['0628-14(zu)(neu)', 'zu Drucksache 628/14 (neu)'],
+  ['0989-04B(zu)(neu)', 'zu Drucksache 989/04 (Beschluss) (neu)'],
+  ['0573-23B(2)', 'Drucksache 573/23 (Beschluss) (2)'],
+  ['0105-26B(zu2)', 'zu (2) Drucksache 105/26 (Beschluss)'],
+  ['0006-17B(2)(zu3)', 'zu (3) Drucksache 6/17 (Beschluss) (2)'],
+  ['D612+1+76', 'Drucksache 612/1/76'],
+])('maps alternating numbered headers for Bundesrat paper %s', async (filename, reference) => {
+  const url = `https://dserver.bundestag.de/brd/2025/${filename}.pdf`;
+  fetchPdf.mockResolvedValueOnce(
+    pdfResponse(
+      syntheticPdf([
+        ['Front matter'],
+        [{ text: `${reference} - 2 -`, x: 65, y: 746 }, 'Zweite Seite'],
+        [{ text: `- 3 - ${reference}`, x: 65, y: 746 }, 'Dritte Seite'],
+      ]),
+    ),
+  );
+  await expect(read(url, 2, 3)).resolves.toMatchObject({
+    status: 'available',
+    pages: [
+      { printedPage: 2, physicalPage: 2, text: expect.stringContaining('Zweite Seite') },
+      { printedPage: 3, physicalPage: 3, text: expect.stringContaining('Dritte Seite') },
+    ],
+  });
+});
+
+it.each([
+  ['0092-1-24', 'Drucksache 92/2/24'],
+  ['0053-24B(zu)', 'Drucksache 53/24 (Beschluss)'],
+  ['0573-23B(2)', 'Drucksache 573/23 (Beschluss) (1)'],
+  ['0623-24B(neu)', 'Drucksache 623/24 (Beschluss)'],
+])('keeps mismatched Bundesrat identities unmapped for %s', async (filename, wrongReference) => {
+  fetchPdf.mockResolvedValueOnce(
+    pdfResponse(
+      syntheticPdf([[{ text: `${wrongReference} - 2 -`, x: 65, y: 746 }, 'Begruendung']]),
+    ),
+  );
+  await expect(read(`https://dserver.bundestag.de/brd/2024/${filename}.pdf`, 2)).resolves.toEqual({
+    status: 'unavailable',
+    reason: 'printed_pages_unmapped',
+  });
+});
+
+it.each([
+  ['a label', { labels: { index: 0, firstPrinted: 2 } }],
+  ['a destination', { destinations: { 'P.2': 0 } }],
+])('rejects a conflicting Bundesrat running header despite %s', async (_source, options) => {
+  fetchPdf.mockResolvedValueOnce(
+    pdfResponse(
+      syntheticPdf([[{ text: 'Drucksache 92/2/24 - 2 -', x: 65, y: 746 }, 'Begruendung']], options),
+    ),
+  );
+  await expect(read('https://dserver.bundestag.de/brd/2024/0092-1-24.pdf', 2)).resolves.toEqual({
+    status: 'unavailable',
+    reason: 'printed_pages_unmapped',
+  });
+});
+
 it('reads a complete left column before the right column', async () => {
   fetchPdf.mockResolvedValueOnce(
     pdfResponse(
@@ -343,6 +410,8 @@ it.each([
   'https://dserver.bundestag.de.example.org/btp/20/20208.pdf',
   'https://dserver.bundestag.de:9443/btp/20/20208.pdf',
   'https://user:password@dserver.bundestag.de/btp/20/20208.pdf',
+  'https://dserver.bundestag.de/brd/2024/0001-24(other).pdf',
+  'https://dserver.bundestag.de/brd/2024/D0001+2-24.pdf',
 ])('rejects unsupported URL %s before HTTP', async (url) => {
   await expect(read(url, 1)).resolves.toEqual({
     status: 'unavailable',
