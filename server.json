@@ -6,7 +6,7 @@
     "url": "https://github.com/cyanheads/germany-parliament-mcp-server",
     "source": "github"
   },
-  "version": "0.2.2",
+  "version": "0.2.3",
   "remotes": [
     { "type": "streamable-http", "url": "https://germany-parliament.caseyjhand.com/mcp" }
   ],
@@ -16,7 +16,7 @@
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@cyanheads/germany-parliament-mcp-server",
       "runtimeHint": "npx",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "environmentVariables": [
         {
           "name": "BUNDESTAG_API_KEY",
@@ -48,7 +48,7 @@
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@cyanheads/germany-parliament-mcp-server",
       "runtimeHint": "npx",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "environmentVariables": [
         {
           "name": "BUNDESTAG_API_KEY",

@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.2.3](changelog/0.2.x/0.2.3.md) — 2026-12-10
+
+Find phrases in parliamentary documents and filter activities
+
 ## [0.2.2](changelog/0.2.x/0.2.2.md) — 2026-12-03
 
 Optional BUNDESTAG_CHALLENGE_SOLVER_URL clears DIP's bot challenge on networks that get it on every request. Redirects and unexpected statuses now report as dip_invalid_response.
