@@ -13,6 +13,10 @@ import {
   term,
 } from '../lookup-fields.js';
 
+function matchesValue(value: string | undefined, normalized: string) {
+  return value?.toLocaleLowerCase('de') === normalized;
+}
+
 export const searchPersons = tool('bundestag_search_persons', {
   title: 'Search German Parliamentary Persons',
   description:
@@ -24,6 +28,9 @@ export const searchPersons = tool('bundestag_search_persons', {
       name: personName,
       role: optionalText(
         'Whole German function or qualifier, such as MdB, matched case-insensitively. A term limits nested roles to that term and filters main-record matches by person coverage. DIP does not date the main-record function by term.',
+      ),
+      faction: optionalText(
+        'Whole German faction, matched case-insensitively. A term scopes nested roles. Main-record factions are undated. See bundestag_list_reference topic personFactions.',
       ),
       ...pageInput,
     })
@@ -38,25 +45,39 @@ export const searchPersons = tool('bundestag_search_persons', {
   async handler({ limit, cursor, ...filters }, ctx) {
     const { term } = filters;
     const role = filters.role?.toLocaleLowerCase('de');
-    const matchesRole = (value: string | undefined) =>
-      value !== undefined && value.toLocaleLowerCase('de') === role;
+    const faction = filters.faction?.toLocaleLowerCase('de');
     const page = await getDipService().list<z.infer<typeof personSchema>>(
       {
         tool: 'bundestag_search_persons',
         route: 'person',
         schema: personProjection,
-        filters: filters,
+        filters,
         limit,
         cursor,
-        ...(role && {
-          match: (row) =>
-            row.functions?.some(matchesRole) === true ||
-            row.functionQualifiers?.some(matchesRole) === true ||
-            row.roles?.some(
-              (entry) =>
-                (matchesRole(entry.function) || matchesRole(entry.functionQualifier)) &&
-                (term === undefined || entry.terms?.includes(term)),
-            ) === true,
+        ...((role || faction) && {
+          match: (row) => {
+            const roles = row.roles?.filter(
+              (entry) => term === undefined || entry.terms?.includes(term),
+            );
+            if (role) {
+              const matchesRole = (value: string | undefined) => matchesValue(value, role);
+              if (
+                !row.functions?.some(matchesRole) &&
+                !row.functionQualifiers?.some(matchesRole) &&
+                !roles?.some(
+                  (entry) => matchesRole(entry.function) || matchesRole(entry.functionQualifier),
+                )
+              ) {
+                return false;
+              }
+            }
+            if (!faction) return true;
+            const matchesFaction = (value: string | undefined) => matchesValue(value, faction);
+            return (
+              row.factions?.some(matchesFaction) ||
+              (roles?.some((entry) => matchesFaction(entry.faction)) ?? false)
+            );
+          },
         }),
       },
       ctx,
@@ -66,7 +87,9 @@ export const searchPersons = tool('bundestag_search_persons', {
       ...searchContext(
         filters,
         page,
-        'Try a surname alone or remove the role or term. Call bundestag_list_reference for German role examples.',
+        faction
+          ? 'Try a surname alone or remove the faction, role, or term. See bundestag_list_reference topic personFactions.'
+          : 'Try a surname alone or remove the role or term. Call bundestag_list_reference for German role examples.',
       ),
     };
   },

@@ -51,7 +51,7 @@ const unavailableGuidance = {
   missing_pdf_url:
     'DIP supplies no official PDF link for these pages. Find the document by designation on the DIP portal.',
   unsupported_pdf_url:
-    'Open the official PDF link. The server does not extract text from that PDF host.',
+    'Open the official PDF link. This PDF host or path is unsupported for printed-page extraction.',
   pdf_unavailable: 'Retry the same request, or open the official PDF link.',
   pdf_too_large: 'Open the official PDF link. The PDF exceeds the 16 MiB download limit.',
   pdf_timed_out: 'Retry the request, or open the official PDF link.',
@@ -87,7 +87,7 @@ function citedPageRange(citation: z.infer<typeof citationSchema>) {
 export const getDocument = tool(name, {
   title: 'Get a German Parliamentary Document',
   description:
-    'Read a printed paper or plenary protocol by DIP ID or by published number and chamber. Read printed pages with positionId from bundestag_get_proceeding or supply startPage and optional endPage. Use activityPage from bundestag_search_activities as startPage to read the page where an activity starts. Page whole-document DIP text by Unicode offset or list every linked proceeding.',
+    'Read a printed paper or plenary protocol by DIP ID or by published number and chamber. Read printed pages with positionId from bundestag_get_proceeding or supply startPage and optional endPage. Use activityPage from bundestag_search_activities as startPage to read the page where an activity starts. Page selected text by Unicode offset, start a chunk at a literal phrase with find, or list every linked proceeding.',
   annotations: readAnnotations,
   input: z.strictObject({
     kind: documentKindSchema,
@@ -95,7 +95,7 @@ export const getDocument = tool(name, {
       'Positive decimal DIP ID from bundestag_search_documents or a step citation. Omit documentNumber and term when using an ID.',
     ),
     documentNumber: optionalText(
-      'Published number with source prefixes and suffixes. Accepts Drucksache, Drs., Plenarprotokoll and PlPr. Supply chamber or qualify the designation with BT- or BR-.',
+      'Published number with source prefixes and suffixes. Accepts Drucksache, Drs., Plenarprotokoll and PlPr. Supply chamber or qualify the designation with BT or BR followed by a hyphen or space.',
     ),
     chamber,
     term,
@@ -120,6 +120,13 @@ export const getDocument = tool(name, {
       .nonnegative()
       .optional()
       .describe('Text mode only. Zero-based Unicode code point offset, default 0.'),
+    find: z
+      .string()
+      .refine((value) => value.trim().length > 0, { message: 'Supply a nonblank phrase to find.' })
+      .optional()
+      .describe(
+        'Text mode only. Find this literal phrase ignoring case at or after offsetChars in the selected DIP text or printed-page range.',
+      ),
     limitChars: z
       .number()
       .int()
@@ -226,6 +233,22 @@ export const getDocument = tool(name, {
       .nonnegative()
       .optional()
       .describe('Next offset when more text remains.'),
+    matchOffset: z
+      .number()
+      .int()
+      .nonnegative()
+      .nullable()
+      .optional()
+      .describe('First matching code-point offset when find is used, or null if none.'),
+    nextMatchOffset: z
+      .number()
+      .int()
+      .nonnegative()
+      .nullable()
+      .optional()
+      .describe(
+        'Next matching code-point offset when find is used, or null if none. Repeat with this value as offsetChars, the same find and textRevision.',
+      ),
     proceedings: z
       .array(proceedingSummarySchema)
       .optional()
@@ -249,6 +272,7 @@ export const getDocument = tool(name, {
       cursor,
       limitChars,
       offsetChars,
+      find,
       textRevision,
       term,
       startPage,
@@ -257,13 +281,13 @@ export const getDocument = tool(name, {
     const hasPrintedRange = startPage !== undefined || endPage !== undefined;
     const hasTextOptions =
       hasPrintedRange ||
-      [input.positionId, offsetChars, limitChars, textRevision].some(
+      [input.positionId, offsetChars, find, limitChars, textRevision].some(
         (value) => value !== undefined,
       );
     if (mode === 'proceedings' && hasTextOptions)
       throw ctx.fail(
         'invalid_selector',
-        'Printed-page selectors, offsets, character limit and text revision require text mode.',
+        'Printed-page selectors, offsets, phrase search, character limit and text revision require text mode.',
         {
           recovery: {
             hint: 'Use mode: "text" and omit cursor and limit, or remove the text options to list proceedings.',
@@ -360,13 +384,14 @@ export const getDocument = tool(name, {
         );
       }
     } else {
+      const foldedNumber = documentNumber?.toLocaleLowerCase('de');
       const matches = await service.findDistinctMatches(
         {
           route,
           schema: documentProjection,
           filters: { documentNumber, chamber: expectedPublisher, term },
           match: (row) =>
-            row.documentNumber === documentNumber &&
+            row.documentNumber.toLocaleLowerCase('de') === foldedNumber &&
             row.publisher === expectedPublisher &&
             row.kind === kind &&
             (term === undefined || row.term === term),
@@ -377,7 +402,7 @@ export const getDocument = tool(name, {
         const candidates = matches.map(({ id, term }) => ({ documentId: id, term }));
         throw ctx.fail(
           'ambiguous_document',
-          'Multiple DIP documents match this number and chamber.',
+          `Multiple DIP documents match this number and chamber (IDs: ${candidates.map(({ documentId }) => documentId).join(', ')}).`,
           { candidates },
         );
       }
@@ -486,11 +511,12 @@ export const getDocument = tool(name, {
       source,
       offsetChars ?? 0,
       Math.min(limitChars ?? 8000, maxTextChars),
+      find,
     );
     ctx.signal.throwIfAborted();
     if (textRevision !== undefined && window.textRevision !== textRevision)
       throw ctx.fail('text_changed', undefined, { textRevision: window.textRevision });
-    if (window.offsetChars > window.totalLengthChars)
+    if (offsetChars !== undefined && offsetChars > window.totalLengthChars)
       throw ctx.fail('invalid_offset', undefined, { totalLengthChars: window.totalLengthChars });
     return {
       ...cited,

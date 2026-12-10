@@ -15,9 +15,11 @@ const topicSchema = z.enum([
   'proceedingTypes',
   'consultationStatuses',
   'subjectAreas',
+  'initiators',
   'documentTypes',
   'activityTypes',
   'personRoles',
+  'personFactions',
   'identifiers',
   'attribution',
 ]);

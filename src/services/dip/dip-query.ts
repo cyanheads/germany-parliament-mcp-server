@@ -45,6 +45,9 @@ const fields = {
   },
   plenarprotokoll: documents,
   aktivitaet: {
+    descriptor: 'f.deskriptor',
+    subjectArea: 'f.sachgebiet',
+    proceedingType: 'f.vorgangstyp',
     positionId: 'f.vorgangsposition_id',
     personId: 'f.person_id',
     personName: 'f.person',
@@ -54,7 +57,7 @@ const fields = {
     activityType: null,
     ...dates,
   },
-  person: { name: 'f.person', term: 'f.wahlperiode', role: null },
+  person: { name: 'f.person', term: 'f.wahlperiode', role: null, faction: null },
 } satisfies Record<DipListRoute, Record<string, string | null>>;
 
 const idFields = new Set(['paperId', 'protocolId', 'proceedingId', 'personId', 'positionId']);

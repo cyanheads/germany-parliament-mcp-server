@@ -49,7 +49,7 @@ Parliamentary records from [DIP](https://dip.bundestag.de/), the joint documenta
 
 - Filters: `title`, `descriptor`, `term`, `proceedingType`, `subjectArea`, `initiator`, `consultationStatus`, and date or update-time bounds; `gestaNumber`, `councilDocumentNumber`, `commissionDocumentNumber`, and `promulgationCitation` accept GESTA, EU Council, Commission, and Bundesgesetzblatt references. For a Commission proposal, supply a reference such as `COM(2024) 576 final` or its exact DIP spelling
 - Controlled filters take German DIP values such as `Gesetzgebung` or `Verkündet`; `bundestag_list_reference` lists examples with English glosses
-- Rows carry the proceeding `id` for `bundestag_get_proceeding`, with its type, `initiatives`, `consultationStatus`, `subjectAreas`, and any `promulgations`
+- Rows carry the proceeding `id` for `bundestag_get_proceeding`, with its type, `initiatives`, `consultationStatus`, `subjectAreas`, and any `promulgations` and Bundesrat `consentRequirement` statements
 
 ---
 
@@ -57,7 +57,7 @@ Parliamentary records from [DIP](https://dip.bundestag.de/), the joint documenta
 
 - `proceedingId` plus an optional `chamber` (`BT`, `BR`, `BV`, `EK`, or the German name) that filters the steps and leaves the proceeding record whole; steps page with `cursor` and `limit`
 - `found: false` with `guidance` when DIP has no such proceeding. Otherwise `proceeding` adds the abstract, `descriptors`, GESTA and EU references, `entryIntoForce`, consent statements, linked proceedings, notes and archive references where supplied. Each step in `positions` carries its `id`, `name`, `chamber`, committee `referrals`, `decisions`, and a `documentCitation` with printed pages and the PDF link
-- Where supplied, `jointlyDebated` links the other proceedings debated at that step. A citation can carry the question number within a compilation, the sitting’s agenda item and suffix, and the distribution date.
+- A step’s optional `abstract` gives DIP’s summary of its recommendation or action. Where supplied, `jointlyDebated` links the other proceedings debated at that step. A citation can carry the question number within a compilation, the sitting’s agenda item and suffix, and the distribution date.
 - To read what a step cites, pass its `id` as `positionId`, with the citation's `kind` and `documentId`, to `bundestag_get_document`
 
 ---
@@ -73,29 +73,30 @@ Parliamentary records from [DIP](https://dip.bundestag.de/), the joint documenta
 ### `bundestag_get_document` <sub>tool</sub>
 
 - `kind` plus `documentId`, or `documentNumber` with `chamber` (a designation such as `BR-PlPr. 1050` carries both); `term` narrows a reused number, and more than one match fails as `ambiguous_document` with the candidate IDs
-- Full designations (`Plenarprotokoll`, `Drucksache`) and abbreviations (`PlPr.`, `Drs.`) accept a `BT-` or `BR-` prefix. When a `documentId` is paired with the wrong chamber, `invalid_reference` identifies the publisher.
+- Full designations (`Plenarprotokoll`, `Drucksache`) and abbreviations (`PlPr.`, `Drs.`) accept a chamber prefix with a hyphen or space, including `BT Drs. 20/6875` and `BT-Drs.20/6875`. Number lookup ignores case and returns DIP’s spelling. When a `documentId` is paired with the wrong chamber, `invalid_reference` identifies the publisher.
 - `mode: "text"` (default) reads whole-document DIP text, the full printed pages a step cites (`positionId`), or a printed range from either a paper or a protocol (`startPage`, optional `endPage`). Printed pages come from the official PDF as `pages`, each with `printedPage` and `physicalPage`; text that can't be read comes back as `textStatus: "unavailable"` with a `textUnavailableReason` and the citation
-- Text arrives 8,000 Unicode code points at a time by default, up to 40,000 via `limitChars`; continue with `nextOffsetChars` as `offsetChars` and the returned `textRevision`. `mode: "proceedings"` pages every linked proceeding instead
+- Text arrives 8,000 Unicode code points at a time by default, up to 40,000 via `limitChars`; continue with `nextOffsetChars` as `offsetChars` and the returned `textRevision`. `mode: "proceedings"` pages every linked proceeding, with consent statements when DIP supplies them
+- To jump to a passage, pass `find`. Repeat the phrase and selection with `nextMatchOffset` as `offsetChars` and the same `textRevision` for the following occurrence. Offsets refer to the original Unicode text
 
 ---
 
 ### `bundestag_search_activities` <sub>tool</sub>
 
-- Select by `personId` or surname-first `personName`, by `proceedingId` or a single step’s `positionId` from `bundestag_get_proceeding`, or by `documentKind` and `documentId` from `bundestag_search_documents`. Person and document selectors work with either a step or a proceeding. Narrow by case-insensitive `activityType` (such as `Rede`), `term`, or date and update-time bounds
+- Select by `personId` or surname-first `personName`, by `proceedingId` or a single step’s `positionId` from `bundestag_get_proceeding`, or by `documentKind` and `documentId` from `bundestag_search_documents`. Person and document selectors work with either a step or a proceeding. Select a topic with `descriptor` or `subjectArea`, alone or alongside those selectors. Narrow by `proceedingType`, case-insensitive `activityType` (such as `Rede`), `term`, or date and update-time bounds
 - Rows carry `activityType`, `personId`, `date`, a `documentCitation` with printed pages where DIP has one. For a speech, pass `documentCitation.activityPage` as `startPage` to read its opening page. The citation's `startPage` and `endPage` span the enclosing step. Results also include DIP's abbreviated `linkedProceedingPreview` with `linkedProceedingCount`; a `proceedingId` search adds `proceedingFound` and `verifiedProceedingId`
 
 ---
 
 ### `bundestag_search_persons` <sub>tool</sub>
 
-- `name` (a surname, or surname first as in `Schmidt, Anna`) or `term` is required; `role` matches a whole German function or qualifier case-insensitively such as `MdB`. For a person-level match, `term` establishes that DIP indexes the person in that term. For a nested role match, the role itself must cover the term
+- `name` (a surname, or surname first as in `Schmidt, Anna`) or `term` is required; `role` matches a whole German function or qualifier case-insensitively such as `MdB`. `faction` matches a whole German affiliation such as `CDU/CSU`, ignoring case. For a person-level match, `term` establishes that DIP indexes the person in that term. For a nested role match, the role itself must cover the term
 - Rows carry the person `id` for `bundestag_search_activities`, name parts, `terms`, and available person-level functions, factions, ministries, states, and constituency details. The separate `roles` records retain their own term associations
 
 ---
 
 ### `bundestag_list_reference` <sub>tool</sub>
 
-- One `topic` per call: `terms`, `proceedingTypes`, `consultationStatuses`, `subjectAreas`, `documentTypes`, `activityTypes`, `personRoles`, `identifiers`, or `attribution`
+- One `topic` per call: `terms`, `proceedingTypes`, `consultationStatuses`, `subjectAreas`, `initiators`, `documentTypes`, `activityTypes`, `personRoles`, `personFactions`, `identifiers`, or `attribution`
 - Static data with no DIP call: official term dates, German filter examples with English glosses (other DIP values work too), identifier and citation formats, and the DIP reuse terms
 
 ## Features

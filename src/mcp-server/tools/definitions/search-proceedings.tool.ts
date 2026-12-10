@@ -26,7 +26,9 @@ export const searchProceedings = tool('bundestag_search_proceedings', {
       term,
       proceedingType: optionalText('German proceeding type, such as Gesetzgebung.'),
       subjectArea: optionalText('DIP subject area, such as Recht.'),
-      initiator: optionalText('German name of the initiating body.'),
+      initiator: optionalText(
+        'Exact German initiating body. See bundestag_list_reference topic initiators.',
+      ),
       consultationStatus: optionalText('German consultation status, such as Verkündet.'),
       title: optionalText('Word or phrase in the German proceeding title.'),
       descriptor: optionalText('German indexing descriptor, such as Klimaschutz.'),
@@ -63,7 +65,7 @@ export const searchProceedings = tool('bundestag_search_proceedings', {
       ...searchContext(
         filters,
         page,
-        'Relax the title, date or controlled-value filter. Call bundestag_list_reference for examples of German filter values.',
+        'Relax the title, date or controlled-value filter. See bundestag_list_reference topics proceedingTypes, subjectAreas, consultationStatuses, and initiators.',
       ),
     };
   },

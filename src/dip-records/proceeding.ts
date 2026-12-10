@@ -35,6 +35,10 @@ export const proceedingSummarySchema = linkedProceedingSchema
     subjectAreas: z.array(z.string()).optional().describe('DIP subject areas.'),
     date: z.string().optional().describe('Date of the latest linked document.'),
     updatedAt: z.string().describe('DIP record update timestamp.'),
+    consentRequirement: z
+      .array(z.string())
+      .optional()
+      .describe('Verbatim Bundesrat consent requirements and their sources.'),
     promulgations: z
       .array(promulgationSchema)
       .optional()
@@ -66,10 +70,6 @@ export const proceedingSchema = proceedingSummarySchema.extend({
     .string()
     .optional()
     .describe('European Commission staff document reference.'),
-  consentRequirement: z
-    .array(z.string())
-    .optional()
-    .describe('Verbatim Bundesrat consent requirements and their sources.'),
   linkedProceedings: z
     .array(
       z
@@ -107,6 +107,7 @@ const rawProceedingSchema = rawLinkedProceedingSchema.extend({
   sachgebiet: z.array(z.string()).nullish(),
   datum: z.string().nullish(),
   aktualisiert: z.string(),
+  zustimmungsbeduerftigkeit: z.array(z.string()).nullish(),
   verkuendung: z
     .array(
       z.object({
@@ -142,7 +143,6 @@ const rawProceedingDetailSchema = rawProceedingSchema.extend({
   ratsdok: z.string().nullish(),
   kom: z.string().nullish(),
   sek: z.string().nullish(),
-  zustimmungsbeduerftigkeit: z.array(z.string()).nullish(),
   vorgang_verlinkung: z
     .array(
       z.object({
@@ -172,6 +172,9 @@ function projectProceedingSummary(
     subjectAreas: raw.sachgebiet ?? undefined,
     date: raw.datum ?? undefined,
     updatedAt: raw.aktualisiert,
+    ...(raw.zustimmungsbeduerftigkeit != null && {
+      consentRequirement: raw.zustimmungsbeduerftigkeit,
+    }),
     promulgations: raw.verkuendung?.map((entry) => ({
       citation: entry.fundstelle ?? undefined,
       pdfUrl: entry.pdf_url ?? undefined,
@@ -205,7 +208,6 @@ function projectProceeding(
     councilDocumentNumber: raw.ratsdok ?? undefined,
     commissionDocumentNumber: raw.kom ?? undefined,
     commissionStaffDocumentNumber: raw.sek ?? undefined,
-    consentRequirement: raw.zustimmungsbeduerftigkeit ?? undefined,
     linkedProceedings: raw.vorgang_verlinkung?.map((entry) => ({
       id: entry.id,
       title: entry.titel,

@@ -22,12 +22,19 @@ import {
 export const searchActivities = tool('bundestag_search_activities', {
   title: 'Search German Parliamentary Activities',
   description:
-    'Trace parliamentary speeches, questions, motions, and authorship by person, proceeding, step, or document. Use one person selector at a time: a person ID from bundestag_search_persons or a surname-first name. Use a proceeding ID from bundestag_search_proceedings or a step’s id from bundestag_get_proceeding as positionId. Select a paper or protocol by its kind and DIP ID from bundestag_search_documents.',
+    'Find speeches, questions, motions, and authorship by person, proceeding, step, document, descriptor, or subject area. Find IDs with bundestag_search_persons, bundestag_search_proceedings, bundestag_get_proceeding (step id), or bundestag_search_documents.',
   annotations: readAnnotations,
   input: z
     .strictObject({
       ...dateInput,
       term,
+      descriptor: optionalText('German indexing descriptor, such as Klimaschutz.'),
+      subjectArea: optionalText(
+        'DIP subject area. See bundestag_list_reference topic subjectAreas.',
+      ),
+      proceedingType: optionalText(
+        'German proceeding type. See bundestag_list_reference topic proceedingTypes.',
+      ),
       personId: optionalField(dipId).describe(
         'DIP person ID returned by bundestag_search_persons.',
       ),
@@ -60,13 +67,15 @@ export const searchActivities = tool('bundestag_search_activities', {
           !input.personName &&
           !input.proceedingId &&
           !input.positionId &&
-          !input.documentId) ||
+          !input.documentId &&
+          !input.descriptor &&
+          !input.subjectArea) ||
         (input.personId && input.personName)
       )
         ctx.addIssue({
           code: 'custom',
           message:
-            'Use a person ID or a surname-first name, or select a proceeding, step, or document.',
+            'Use a person ID or surname-first name, or supply a proceeding, step, document, descriptor, or subject area.',
         });
     }),
   output: z.object({
@@ -103,9 +112,11 @@ export const searchActivities = tool('bundestag_search_activities', {
       ...searchContext(
         filters,
         page,
-        filters.personName
-          ? 'Search by surname with bundestag_search_persons, then retry with its person ID and wider dates. Check any proceeding, step, or document filter.'
-          : 'Check the selected person, proceeding, step, or document ID and broaden the activity type or date filters.',
+        filters.descriptor || filters.subjectArea || filters.proceedingType
+          ? 'Check the German descriptor or relax a filter. See bundestag_list_reference topics subjectAreas and proceedingTypes.'
+          : filters.personName
+            ? 'Search by surname with bundestag_search_persons, then retry with its person ID and wider dates. Check any proceeding, step, or document filter.'
+            : 'Check the selected person, proceeding, step, or document ID and broaden the activity type or date filters.',
       ),
     };
   },

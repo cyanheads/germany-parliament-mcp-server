@@ -2,7 +2,9 @@
 
 import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { expect, it } from 'vitest';
+import { getDocument } from '@/mcp-server/tools/definitions/get-document.tool.js';
 import { getProceeding } from '@/mcp-server/tools/definitions/get-proceeding.tool.js';
+import { searchProceedings } from '@/mcp-server/tools/definitions/search-proceedings.tool.js';
 import {
   continuation,
   date,
@@ -27,6 +29,10 @@ const proceeding = {
   ratsdok: '1234/25',
   kom: 'COM(2025) 21',
   sek: 'SWD(2025) 17',
+  zustimmungsbeduerftigkeit: [
+    'Nein, laut Gesetzentwurf (Drs 170/23)',
+    'Nein, laut Verkündung (BGBl I)',
+  ],
   inkrafttreten: [{ datum: '2025-06-01', erlaeuterung: 'Artikel 2' }],
   verkuendung: [{ fundstelle: 'BGBl. 2025 I Nr. 122', pdf_url: gazettePdf, seite: '3' }],
 };
@@ -85,10 +91,16 @@ it('keeps DIP order across pages, including same-date, supplement and uncited st
   };
   fetchDip
     .mockResolvedValueOnce(Response.json(proceeding))
-    .mockResolvedValueOnce(page([step, uncited], 'next', 3))
+    .mockResolvedValueOnce(
+      page(
+        [{ ...step, abstract: '  Empfehlung: Anrufung\nAusschuss für Verkehr. ' }, uncited],
+        'next',
+        3,
+      ),
+    )
     .mockResolvedValueOnce(Response.json(proceeding))
     .mockResolvedValueOnce(
-      page([{ ...uncited, id: '701', zuordnung: 'BV', nachtrag: true }], 'end', 3),
+      page([{ ...uncited, id: '701', zuordnung: 'BV', nachtrag: true, abstract: null }], 'end', 3),
     );
 
   const first = await read({ proceedingId: ' 00404 ', limit: 1 });
@@ -104,12 +116,17 @@ it('keeps DIP order across pages, including same-date, supplement and uncited st
       councilDocumentNumber: '1234/25',
       commissionDocumentNumber: 'COM(2025) 21',
       commissionStaffDocumentNumber: 'SWD(2025) 17',
+      consentRequirement: [
+        'Nein, laut Gesetzentwurf (Drs 170/23)',
+        'Nein, laut Verkündung (BGBl I)',
+      ],
       entryIntoForce: [{ date: '2025-06-01', explanation: 'Artikel 2' }],
       promulgations: [{ citation: 'BGBl. 2025 I Nr. 122', pdfUrl: gazettePdf, page: '3' }],
     },
     positions: [
       {
         id: '700',
+        abstract: '  Empfehlung: Anrufung\nAusschuss für Verkehr. ',
         chamber: 'BR',
         date,
         milestone: true,
@@ -149,6 +166,8 @@ it('keeps DIP order across pages, including same-date, supplement and uncited st
   });
   expect(second.structuredContent).not.toHaveProperty('nextCursor');
   expect(text(second)).not.toContain('documentCitation');
+  expect(second.structuredContent).not.toHaveProperty('positions.0.abstract');
+  expect(second.structuredContent).not.toHaveProperty('positions.1.abstract');
   expect(fetchDip).toHaveBeenCalledTimes(4);
   for (const index of [1, 3]) {
     const url = fetchDip.mock.calls[index]?.[0];
@@ -158,6 +177,108 @@ it('keeps DIP order across pages, including same-date, supplement and uncited st
   }
   expect(fetchDip.mock.calls[3]?.[0].searchParams.get('cursor')).toBe('next');
 });
+
+it('preserves DIP consent statements and leaves unknown consent absent in search rows', async () => {
+  const { zustimmungsbeduerftigkeit: _consent, ...sparse } = proceeding;
+  fetchDip.mockResolvedValueOnce(
+    page(
+      [
+        proceeding,
+        { ...sparse, id: '405' },
+        { ...sparse, id: '406', zustimmungsbeduerftigkeit: null },
+      ],
+      'end',
+      3,
+    ),
+  );
+  const result = await runToolContract(searchProceedings, {
+    term: 21,
+    proceedingType: 'Gesetzgebung',
+  });
+  expectJsonParity(result);
+  expect(result.structuredContent).toMatchObject({
+    items: [
+      {
+        id: '404',
+        consentRequirement: [
+          'Nein, laut Gesetzentwurf (Drs 170/23)',
+          'Nein, laut Verkündung (BGBl I)',
+        ],
+      },
+      { id: '405' },
+      { id: '406' },
+    ],
+  });
+  expect(result.structuredContent).not.toHaveProperty('items.1.consentRequirement');
+  expect(result.structuredContent).not.toHaveProperty('items.2.consentRequirement');
+  expect(fetchDip).toHaveBeenCalledTimes(1);
+});
+
+it('reports a malformed DIP step abstract with the position route and recovery', async () => {
+  fetchDip
+    .mockResolvedValueOnce(Response.json(proceeding))
+    .mockResolvedValueOnce(page([{ ...step, abstract: ['unexpected'] }], 'end', 1));
+  const result = await read({ proceedingId: '404' });
+  expect(result.isError).toBe(true);
+  expect(result.structuredContent).toMatchObject({
+    error: { data: { reason: 'dip_invalid_response', route: 'vorgangsposition' } },
+  });
+  expect(text(result)).toContain('Report a repeated invalid response');
+});
+
+it('reports malformed DIP consent statements with the proceeding route and recovery', async () => {
+  fetchDip.mockResolvedValueOnce(
+    page([{ ...proceeding, zustimmungsbeduerftigkeit: 'unexpected' }], 'end', 1),
+  );
+  const result = await runToolContract(searchProceedings, { term: 21 });
+  expect(result.isError).toBe(true);
+  expect(result.structuredContent).toMatchObject({
+    error: { data: { reason: 'dip_invalid_response', route: 'vorgang' } },
+  });
+  expect(text(result)).toContain('Report a repeated invalid response');
+});
+
+it.each([
+  ['paper', 'Drucksache', 'f.drucksache'],
+  ['protocol', 'Plenarprotokoll', 'f.plenarprotokoll'],
+] as const)(
+  'preserves DIP consent statements on proceedings linked to a %s',
+  async (kind, dokumentart, filter) => {
+    fetchDip
+      .mockResolvedValueOnce(
+        Response.json({
+          id: '505',
+          titel: 'Beratung',
+          dokumentart,
+          dokumentnummer: '21/5',
+          herausgeber: 'BT',
+          datum: date,
+          aktualisiert: updatedAt,
+          wahlperiode: 21,
+        }),
+      )
+      .mockResolvedValueOnce(page([proceeding], 'end', 1));
+    const result = await runToolContract(getDocument, {
+      kind,
+      documentId: '505',
+      mode: 'proceedings',
+    });
+    expectJsonParity(result);
+    expect(result.structuredContent).toMatchObject({
+      proceedings: [
+        {
+          id: '404',
+          consentRequirement: [
+            'Nein, laut Gesetzentwurf (Drs 170/23)',
+            'Nein, laut Verkündung (BGBl I)',
+          ],
+        },
+      ],
+    });
+    expect(fetchDip).toHaveBeenCalledTimes(2);
+    expect(fetchDip.mock.calls[1]?.[0].searchParams.get(filter)).toBe('505');
+  },
+);
 
 it('keeps detail visible when a chamber has no steps', async () => {
   fetchDip

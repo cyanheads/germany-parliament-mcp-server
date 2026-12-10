@@ -110,6 +110,144 @@ it('reads Unicode DIP text verbatim', async () => {
   expectJsonParity(second);
   expect(second.structuredContent).toMatchObject({ text: ' Z', endOffsetChars: 7, textRevision });
   expect(second.structuredContent).not.toHaveProperty('nextOffsetChars');
+  expect(second.structuredContent).not.toHaveProperty('matchOffset');
+});
+
+it('locates and resumes literal Unicode matches with their original offsets', async () => {
+  const sourceText = '🗳Àaà À.à.À.Ω';
+  const input = { kind: 'paper', documentId: '101' } as const;
+  fetchDip.mockImplementation(async (url) =>
+    Response.json(url.pathname.includes('-text/') ? { ...paper, text: sourceText } : paper),
+  );
+  const ordinary = await read(input);
+  const { textRevision } = getDocument.output.parse(ordinary.structuredContent);
+  const first = await read({ ...input, find: 'à.À', limitChars: 2, textRevision });
+  expectJsonParity(first);
+  expect(first.structuredContent).toMatchObject({
+    textRevision,
+    text: 'À.',
+    offsetChars: 5,
+    endOffsetChars: 7,
+    nextOffsetChars: 7,
+    matchOffset: 5,
+    nextMatchOffset: 7,
+    totalLengthChars: 12,
+  });
+  const second = await read({ ...input, find: 'à.À', offsetChars: 7, textRevision });
+  expectJsonParity(second);
+  expect(second.structuredContent).toMatchObject({
+    textRevision,
+    text: 'à.À.Ω',
+    offsetChars: 7,
+    matchOffset: 7,
+    nextMatchOffset: null,
+  });
+  const end = await read({ ...input, find: 'à.À', offsetChars: 8, textRevision });
+  expectJsonParity(end);
+  expect(end.structuredContent).toMatchObject({
+    textRevision,
+    text: '',
+    matchOffset: null,
+    nextMatchOffset: null,
+    offsetChars: 12,
+    endOffsetChars: 12,
+    totalLengthChars: 12,
+  });
+  expect(end.structuredContent).not.toHaveProperty('nextOffsetChars');
+  expectFailure(
+    await read({ ...input, find: 'à.À', offsetChars: 13 }),
+    'invalid_offset',
+    'offsetChars 0',
+  );
+  expectFailure(
+    await read({ ...input, find: 'missing', textRevision: 'old' }),
+    'text_changed',
+    'offsetChars 0',
+  );
+});
+
+it('caps a phrase chunk after the selected match', async () => {
+  fetchDip
+    .mockResolvedValueOnce(Response.json(paper))
+    .mockResolvedValueOnce(Response.json({ ...paper, text: `🗳A${'🗳'.repeat(40_000)}` }));
+  const result = await read({ kind: 'paper', documentId: '101', find: 'a', limitChars: 40_001 });
+  expectJsonParity(result);
+  expect(result.structuredContent).toMatchObject({
+    text: `A${'🗳'.repeat(39_999)}`,
+    matchOffset: 1,
+    nextMatchOffset: null,
+    nextOffsetChars: 40_001,
+    totalLengthChars: 40_002,
+  });
+});
+
+it('leaves the match unknown when DIP text is unavailable', async () => {
+  fetchDip
+    .mockResolvedValueOnce(Response.json(paper))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }));
+  const result = await read({ kind: 'paper', documentId: '101', find: 'Anlage' });
+  expectJsonParity(result);
+  expect(result.structuredContent).toMatchObject({
+    textStatus: 'unavailable',
+    textUnavailableReason: 'dip_text_unavailable',
+  });
+  expect(result.structuredContent).not.toHaveProperty('matchOffset');
+  expect(result.structuredContent).not.toHaveProperty('nextMatchOffset');
+});
+
+it('searches across verified PDF page boundaries and resumes inside the range', async () => {
+  const bytes = syntheticPdf([['Cover'], ['🗳X'], ['YXY'], ['XY']], {
+    labels: { index: 1, firstPrinted: 7 },
+  });
+  fetchDip
+    .mockResolvedValueOnce(Response.json(paper))
+    .mockResolvedValueOnce(Response.json(position))
+    .mockResolvedValueOnce(pdfResponse(bytes))
+    .mockResolvedValueOnce(Response.json(paper))
+    .mockResolvedValueOnce(Response.json(paper));
+  const first = await read({
+    kind: 'paper',
+    documentId: '101',
+    positionId: '303',
+    find: 'xy',
+    limitChars: 2,
+  });
+  expectJsonParity(first);
+  expect(first.structuredContent).toMatchObject({
+    pages: [
+      { printedPage: 7, physicalPage: 2, text: 'X', offsetChars: 1, endOffsetChars: 2 },
+      { printedPage: 8, physicalPage: 3, text: 'Y', offsetChars: 2, endOffsetChars: 3 },
+    ],
+    offsetChars: 1,
+    matchOffset: 1,
+    nextMatchOffset: 3,
+  });
+  const { textRevision } = getDocument.output.parse(first.structuredContent);
+  const selection = {
+    kind: 'paper',
+    documentId: '101',
+    startPage: 7,
+    endPage: 8,
+    find: 'xy',
+    textRevision,
+  } as const;
+  const second = await read({ ...selection, offsetChars: 3 });
+  expectJsonParity(second);
+  expect(second.structuredContent).toMatchObject({
+    matchOffset: 3,
+    nextMatchOffset: null,
+    textRevision,
+    pages: [{ printedPage: 8, physicalPage: 3, text: 'XY', offsetChars: 3, endOffsetChars: 5 }],
+  });
+  const end = await read({ ...selection, offsetChars: 4 });
+  expectJsonParity(end);
+  expect(end.structuredContent).toMatchObject({
+    pages: [],
+    matchOffset: null,
+    nextMatchOffset: null,
+  });
+  expect(end.structuredContent).not.toHaveProperty('text');
+  expect(end.structuredContent).not.toHaveProperty('nextOffsetChars');
 });
 
 it('reads and resumes the verified pages of a cited document', async () => {

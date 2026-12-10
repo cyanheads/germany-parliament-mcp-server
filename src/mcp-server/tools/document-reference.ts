@@ -10,7 +10,7 @@ export function documentReference(
   number: string | undefined,
 ) {
   const prefix = number?.match(
-    /^(?:(BT|BR)\s*-\s*)?(Drucksache|Plenarprotokoll|Drs\.?|PlPr\.?)\s+/i,
+    /^(?:(BT|BR)(?:\s*-\s*|\s+))?(Drucksache\s+|Plenarprotokoll\s+|(?:Drs|PlPr)(?:\.\s*|\s+))/i,
   );
   if (!prefix || !number) return { chamber: publisher, documentNumber: number };
   const [, qualifier, designation] = prefix;

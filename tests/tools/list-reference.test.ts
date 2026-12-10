@@ -2,6 +2,7 @@
 
 import { JsonRpcErrorCode as Code } from '@cyanheads/mcp-ts-core/errors';
 import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
+import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import { expect, it } from 'vitest';
 import { listReference } from '@/mcp-server/tools/definitions/list-reference.tool.js';
 import { text, useDip } from '../helpers/dip.js';
@@ -35,6 +36,8 @@ it.each([
   ['documentTypes', 'documentType', 'Kleine Anfrage', 'Minor interpellation'],
   ['activityTypes', 'activityType', 'Rede', 'Speech'],
   ['personRoles', 'role', 'MdB', 'Member of the Bundestag'],
+  ['personFactions', 'faction', 'fraktionslos', 'Unaffiliated'],
+  ['initiators', 'initiator', 'Fraktion der SPD', 'SPD parliamentary group'],
 ] as const)(
   'presents %s as a non-exhaustive vocabulary',
   async (topic, filter, value, englishGloss) => {
@@ -51,6 +54,59 @@ it.each([
     expect(fetchDip).not.toHaveBeenCalled();
   },
 );
+
+it.each([
+  ['subjectAreas', ['Migration und Aufenthaltsrecht', 'Energie', 'Wirtschaft']],
+  [
+    'proceedingTypes',
+    [
+      'Große Anfrage',
+      'Mündliche Frage',
+      'Rechtsverordnung',
+      'Bericht, Gutachten, Programm',
+      'Entschließungsantrag BT',
+    ],
+  ],
+  [
+    'consultationStatuses',
+    ['Angenommen', 'Abgelehnt', 'Erledigt durch Ablauf der Wahlperiode', 'Zurückgezogen'],
+  ],
+  [
+    'initiators',
+    [
+      'Fraktion Bündnis 90/Die Grünen',
+      'Gruppe Die Linke',
+      'Gruppe BSW',
+      'Bundesregierung',
+      'Bundestag',
+      'Europäische Kommission',
+      'Baden-Württemberg',
+      'Bayern',
+      'Berlin',
+      'Brandenburg',
+      'Bremen',
+      'Hamburg',
+      'Hessen',
+      'Mecklenburg-Vorpommern',
+      'Niedersachsen',
+      'Nordrhein-Westfalen',
+      'Rheinland-Pfalz',
+      'Saarland',
+      'Sachsen',
+      'Sachsen-Anhalt',
+      'Schleswig-Holstein',
+      'Thüringen',
+    ],
+  ],
+  ['personFactions', ['DIE LINKE', 'Die Linke (Gruppe)', 'BSW (Gruppe)']],
+] as const)('lists verified %s spellings on both surfaces', async (topic, values) => {
+  const result = await runToolContract(listReference, { topic });
+  const data = listReference.output.parse(result.structuredContent);
+  expect(data.examples?.map(({ value }) => value)).toEqual(expect.arrayContaining([...values]));
+  if (topic === 'subjectAreas') expect(data.examples).toHaveLength(28);
+  for (const value of values) expect(text(result)).toContain(`- ${escapeMarkdownInline(value)}:`);
+  expect(fetchDip).not.toHaveBeenCalled();
+});
 
 it('provides canonical number examples and reusable attribution', async () => {
   const identifiers = await runToolContract(listReference, { topic: 'identifiers' });

@@ -25,6 +25,7 @@ export const positionSchema = identitySchema
   .extend({
     proceedingId: z.string().describe('DIP ID of the parent proceeding.'),
     name: z.string().describe('German DIP proceeding step name.'),
+    abstract: z.string().optional().describe('Verbatim DIP summary of this proceeding step.'),
     chamber: z.string().describe('DIP chamber code for the step.'),
     date: z.string().describe('Proceeding step date.'),
     updatedAt: z.string().describe('DIP record update timestamp.'),
@@ -93,6 +94,7 @@ export const positionSchema = identitySchema
 const rawPositionSchema = rawIdentitySchema.extend({
   vorgang_id: z.string(),
   vorgangsposition: z.string(),
+  abstract: z.string().nullish(),
   zuordnung: z.string(),
   datum: z.string(),
   aktualisiert: z.string(),
@@ -136,6 +138,7 @@ function projectPosition(raw: z.infer<typeof rawPositionSchema>): z.infer<typeof
     title: raw.titel,
     proceedingId: raw.vorgang_id,
     name: raw.vorgangsposition,
+    ...(raw.abstract != null && { abstract: raw.abstract }),
     chamber: raw.zuordnung,
     date: raw.datum,
     updatedAt: raw.aktualisiert,

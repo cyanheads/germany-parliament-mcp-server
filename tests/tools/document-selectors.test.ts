@@ -70,6 +70,7 @@ it('characterizes recovery for a malformed document ID', async () => {
 
 it.each([
   [{ mode: 'proceedings', offsetChars: 0 }, 'mode: "text"'],
+  [{ mode: 'proceedings', find: 'Anlage' }, 'mode: "text"'],
   [{ mode: 'proceedings', startPage: 40 }, 'mode: "text"'],
   [{ limit: 1 }, 'mode: "proceedings"'],
   [{ endPage: 8 }, 'startPage'],
@@ -140,6 +141,11 @@ it.each([
 );
 
 it.each([
+  ['paper', 'Drs 20/6875', 'BT', 'BT', '20/6875', '/api/v1/drucksache'],
+  ['paper', 'BT-Drs.20/6875', undefined, 'BT', '20/6875', '/api/v1/drucksache'],
+  ['paper', 'BT Drs. 20/6875', undefined, 'BT', '20/6875', '/api/v1/drucksache'],
+  ['paper', 'Drs.20/6875', 'BT', 'BT', '20/6875', '/api/v1/drucksache'],
+  ['protocol', 'BT-PlPr.20/120', undefined, 'BT', '20/120', '/api/v1/plenarprotokoll'],
   ['paper', 'Drs. 20/6875', 'BT', 'BT', '20/6875', '/api/v1/drucksache'],
   ['paper', 'Drs. 20/6875', undefined, undefined, '20/6875', '/api/v1/drucksache'],
   ['protocol', 'Plenarprotokoll 20/120', 'BT', 'BT', '20/120', '/api/v1/plenarprotokoll'],
@@ -202,6 +208,69 @@ it.each([
     assertQuery(fetchDip.mock.calls[1]?.[0]);
   },
 );
+
+it.each([
+  ['367/23(b)', '367/23(B)'],
+  ['ZU702/26', 'zu702/26'],
+] as const)('resolves %s to the published spelling %s', async (number, published) => {
+  const record = { ...paper, dokumentnummer: published, herausgeber: 'BR' };
+  fetchDip
+    .mockResolvedValueOnce(page([record], 'end', 1))
+    .mockResolvedValueOnce(page([], 'end', 1))
+    .mockResolvedValueOnce(Response.json({ ...record, text: 'DIP text' }));
+  const result = await runToolContract(getDocument, {
+    kind: 'paper',
+    documentNumber: `BR-Drs. ${number}`,
+  });
+  expectJsonParity(result);
+  expect(result.structuredContent).toMatchObject({
+    found: true,
+    effectiveFilters: { chamber: 'BR', documentNumber: number },
+    document: { documentNumber: published, citation: { designation: `BR-Drs. ${published}` } },
+  });
+  expect(fetchDip.mock.calls[0]?.[0].searchParams.get('f.dokumentnummer')).toBe(number);
+});
+
+it('reports distinct case-only matches across upstream pages as ambiguous', async () => {
+  const record = { ...paper, dokumentnummer: '367/23(B)', herausgeber: 'BR' };
+  fetchDip
+    .mockResolvedValueOnce(page([record], 'more', 2))
+    .mockResolvedValueOnce(
+      page([{ ...record, id: '269991', dokumentnummer: '367/23(b)' }], 'more', 2),
+    )
+    .mockResolvedValueOnce(
+      Response.json({ ...record, id: '269991', dokumentnummer: '367/23(b)', text: 'DIP text' }),
+    );
+  const result = await runToolContract(getDocument, {
+    kind: 'paper',
+    documentNumber: 'BR-Drs. 367/23(b)',
+  });
+  expectRecovery(result, 'ambiguous_document', 'bundestag_search_documents');
+  expect(result.structuredContent).toMatchObject({
+    error: { data: { candidates: [{ documentId: paper.id }, { documentId: '269991' }] } },
+  });
+  expect(text(result)).toContain(paper.id);
+  expect(text(result)).toContain('269991');
+});
+
+it('rejects a blank phrase before HTTP', async () => {
+  const result = await runToolContract(getDocument, { ...input, find: ' \t ' });
+  expectRecovery(result, 'invalid_arguments', 'Supply a nonblank phrase to find.');
+  expect(fetchDip).not.toHaveBeenCalled();
+});
+
+it('keeps an unseparated abbreviation in the literal document number', async () => {
+  fetchDip.mockResolvedValueOnce(page([], 'end', 0));
+  const result = await runToolContract(searchDocuments, {
+    kind: 'paper',
+    documentNumber: 'BT-Drs20/6875',
+  });
+  expectJsonParity(result);
+  expect(result.structuredContent).toMatchObject({
+    effectiveFilters: { documentNumber: 'BT-Drs20/6875' },
+    items: [],
+  });
+});
 
 it.each([
   { kind: 'paper', documentNumber: 'PlPr. 20/120', chamber: 'BT' },

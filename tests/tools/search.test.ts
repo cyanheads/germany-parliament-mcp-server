@@ -316,6 +316,94 @@ describe('person search', () => {
     expectJsonParity(terminal);
   });
 
+  it('filters faction locally across pages while preserving separate role and term checks', async () => {
+    const person = {
+      titel: 'Name, Anna',
+      nachname: 'Name',
+      aktualisiert: updatedAt,
+      wahlperiode: [20, 21],
+    };
+    fetchDip
+      .mockResolvedValueOnce(
+        page(
+          [
+            { ...person, id: '1', fraktion: ['CDU/CSU'], funktion: ['MdB'] },
+            { ...person, id: '2', fraktion: ['CDU/CSU'], funktion: ['Bundesministerin'] },
+            {
+              ...person,
+              id: '3',
+              funktion: ['MdB'],
+              person_roles: [
+                { fraktion: 'CDU/CSU', wahlperiode_nummer: [21] },
+                { fraktion: 'SPD', wahlperiode_nummer: [20] },
+                { fraktion: 'CDU/CSU' },
+              ],
+            },
+          ],
+          'next',
+          5,
+        ),
+      )
+      .mockResolvedValueOnce(
+        page(
+          [
+            {
+              ...person,
+              id: '4',
+              funktion: ['MdB'],
+              person_roles: [{ fraktion: 'CDU/CSU', wahlperiode_nummer: [20] }],
+            },
+            { ...person, id: '5', funktion: ['MdB'] },
+          ],
+          'last',
+          5,
+        ),
+      )
+      .mockResolvedValueOnce(page([], 'last', 5));
+    const filters = { term: 20, role: 'MdB', faction: 'cdu/csu' };
+    const first = await runToolContract(searchPersons, { ...filters, limit: 1 });
+    expect(first.structuredContent).toMatchObject({
+      candidateCount: 5,
+      effectiveFilters: filters,
+      items: [{ id: '1', factions: ['CDU/CSU'] }],
+    });
+    expect(first.structuredContent).not.toHaveProperty('totalCount');
+    expectJsonParity(first);
+    const cursor = continuation(first);
+    const wrong = await runToolContract(searchPersons, { ...filters, faction: 'SPD', cursor });
+    expect(wrong.structuredContent).toMatchObject({
+      error: { data: { reason: 'invalid_cursor' } },
+    });
+    expect(text(wrong)).toContain('Restart the same tool without its cursor');
+    const last = await runToolContract(searchPersons, { ...filters, cursor });
+    expect(last.structuredContent).toMatchObject({
+      totalCount: 2,
+      items: [{ id: '4', roles: [{ faction: 'CDU/CSU', terms: [20] }] }],
+    });
+    expect(last.structuredContent).not.toHaveProperty('nextCursor');
+    expectJsonParity(last);
+    expect(fetchDip.mock.calls.map(([url]) => Object.fromEntries(url.searchParams))).toEqual([
+      { 'f.wahlperiode': '20' },
+      { 'f.wahlperiode': '20', cursor: 'next' },
+      { 'f.wahlperiode': '20', cursor: 'last' },
+    ]);
+  });
+
+  it('suggests factions after a terminal miss and rejects faction without a selector', async () => {
+    fetchDip.mockResolvedValueOnce(page([], 'last', 0)).mockResolvedValueOnce(page([], 'last', 0));
+    const miss = await runToolContract(searchPersons, { term: 20, faction: 'Unknown faction' });
+    expect(miss.structuredContent).toMatchObject({
+      totalCount: 0,
+      items: [],
+      guidance: expect.stringContaining('personFactions'),
+    });
+    expectJsonParity(miss);
+    const invalid = await runToolContract(searchPersons, { faction: 'SPD' });
+    expect(invalid.structuredContent).toMatchObject({ error: { code: Code.InvalidParams } });
+    expect(text(invalid)).toContain('Supply a name or an electoral term');
+    expect(fetchDip).toHaveBeenCalledTimes(2);
+  });
+
   it('requires name or term', async () => {
     const result = await runToolContract(searchPersons, { name: '  ', role: 'MdB' });
     expect(result).toMatchObject({
@@ -605,6 +693,13 @@ describe('document search', () => {
 });
 
 describe('activity search', () => {
+  it('requires a selector even with a local activity type and term', async () => {
+    const result = await runToolContract(searchActivities, { activityType: 'Rede', term: 20 });
+    expect(result.structuredContent).toMatchObject({ error: { code: Code.InvalidParams } });
+    expect(text(result)).toContain('Use a person ID');
+    expect(fetchDip).not.toHaveBeenCalled();
+  });
+
   function activity(id: string, type = 'Rede') {
     return {
       id,
@@ -615,6 +710,71 @@ describe('activity search', () => {
       wahlperiode: 21,
     };
   }
+
+  it('selects a topic independently and binds all native filters to its continuation', async () => {
+    fetchDip
+      .mockResolvedValueOnce(page([activity('1')], 'next', 2))
+      .mockResolvedValueOnce(page([activity('2')], 'last', 2));
+    const filters = {
+      term: 20,
+      descriptor: 'Klimaschutz',
+      subjectArea: 'Umwelt',
+      proceedingType: 'Gesetzgebung',
+    };
+    const first = await runToolContract(searchActivities, { ...filters, limit: 1 });
+    expect(first.structuredContent).toMatchObject({
+      totalCount: 2,
+      effectiveFilters: filters,
+      items: [{ id: '1' }],
+    });
+    expectJsonParity(first);
+    const cursor = continuation(first);
+    const wrong = await runToolContract(searchActivities, {
+      ...filters,
+      subjectArea: 'Recht',
+      cursor,
+    });
+    expect(wrong.structuredContent).toMatchObject({
+      error: { code: Code.InvalidParams, data: { reason: 'invalid_cursor' } },
+    });
+    expect(text(wrong)).toContain('Restart the same tool without its cursor');
+    const last = await runToolContract(searchActivities, { ...filters, cursor });
+    expect(last.structuredContent).toMatchObject({ items: [{ id: '2' }], matchedSoFar: 2 });
+    expect(last.structuredContent).not.toHaveProperty('nextCursor');
+    expectJsonParity(last);
+    const expected = {
+      'f.wahlperiode': '20',
+      'f.deskriptor': 'Klimaschutz',
+      'f.sachgebiet': 'Umwelt',
+      'f.vorgangstyp': 'Gesetzgebung',
+    };
+    expect(fetchDip.mock.calls.map(([url]) => Object.fromEntries(url.searchParams))).toEqual([
+      expected,
+      { ...expected, cursor: 'next' },
+    ]);
+  });
+
+  it('runs a topic-only search with a local activity type and gives terminal guidance', async () => {
+    fetchDip.mockResolvedValueOnce(page([], 'last', 0)).mockResolvedValueOnce(page([], 'last', 0));
+    const result = await runToolContract(searchActivities, {
+      subjectArea: 'Unknown area',
+      activityType: 'Rede',
+    });
+    expect(result.structuredContent).toMatchObject({
+      totalCount: 0,
+      candidateCount: 0,
+      items: [],
+      guidance: expect.stringContaining('subjectAreas'),
+    });
+    expectJsonParity(result);
+    const onlyType = await runToolContract(searchActivities, { proceedingType: 'Gesetzgebung' });
+    expect(onlyType.structuredContent).toMatchObject({ error: { code: Code.InvalidParams } });
+    expect(text(onlyType)).toContain('descriptor');
+    expect(fetchDip.mock.calls.map(([url]) => url.searchParams.get('f.sachgebiet'))).toEqual([
+      'Unknown area',
+      'Unknown area',
+    ]);
+  });
 
   it.each(['Rede', 'rede'])(
     'matches whole activity type %s and preserves source case',
@@ -709,12 +869,13 @@ describe('activity search', () => {
     expectJsonParity(result);
   });
 
-  it('caps the step page and leaves remaining activities available', async () => {
+  it('caps the filtered step page and leaves remaining activities available', async () => {
     const rows = Array.from({ length: 101 }, (_, index) => activity(String(index + 1)));
     fetchDip
       .mockResolvedValueOnce(page(rows.slice(0, 100), 'next', 101))
       .mockResolvedValueOnce(page(rows.slice(100), 'last', 101));
-    const result = await runToolContract(searchActivities, { positionId: '639200', limit: 999 });
+    const filters = { positionId: '639200', descriptor: 'Klimaschutz' };
+    const result = await runToolContract(searchActivities, { ...filters, limit: 999 });
     expect(result.structuredContent).toMatchObject({
       returnedCount: 100,
       totalCount: 101,
@@ -723,7 +884,7 @@ describe('activity search', () => {
     expect(text(result)).toContain('Each response is limited to 100 rows.');
     expectJsonParity(result);
     const last = await runToolContract(searchActivities, {
-      positionId: '639200',
+      ...filters,
       cursor: continuation(result),
     });
     expect(last.structuredContent).toMatchObject({
@@ -785,6 +946,9 @@ describe('activity search', () => {
       proceedingId: '77',
       personId: ' 00042 ',
       activityType: 'Rede',
+      descriptor: 'Klimaschutz',
+      subjectArea: 'Umwelt',
+      proceedingType: 'Gesetzgebung',
       dateFrom: date,
       term: 21,
     });
@@ -827,6 +991,11 @@ describe('activity search', () => {
     ]);
     expect(batches[0]?.[0].searchParams.get('f.datum.start')).toBe(date);
     expect(batches[0]?.[0].searchParams.has('f.aktivitaetsart')).toBe(false);
+    for (const [url] of batches) {
+      expect(url.searchParams.get('f.deskriptor')).toBe('Klimaschutz');
+      expect(url.searchParams.get('f.sachgebiet')).toBe('Umwelt');
+      expect(url.searchParams.get('f.vorgangstyp')).toBe('Gesetzgebung');
+    }
   });
 
   it('stops an in-flight request when the MCP caller cancels', async () => {
