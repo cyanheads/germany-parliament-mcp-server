@@ -45,6 +45,7 @@ interface ListOptions<T> {
 interface ListResult<T> {
   candidateCount?: number;
   candidateCountScope?: 'DIP endpoint results';
+  countNotice?: string;
   items: T[];
   limitNotice?: string;
   matchedSoFar: number;
@@ -55,11 +56,11 @@ interface ListResult<T> {
 }
 
 interface Scan {
-  count?: number;
-  countChanged?: boolean;
   cursor?: string;
   done: boolean;
+  firstCount?: number;
   index: number;
+  latestCount?: number;
   rows: DipRecord[];
 }
 
@@ -76,6 +77,7 @@ interface Join {
 }
 
 interface Progress {
+  countNotice?: string;
   join?: Join;
   matched: number;
   scan: Scan;
@@ -203,7 +205,7 @@ class DipService {
   /** Page DIP records, optionally applying a local predicate or traversing a proceeding's positions. */
   async list<T>(
     options: ListOptions<T>,
-    ctx: Pick<Context, 'signal' | 'tenantId' | 'auth'>,
+    ctx: Pick<Context, 'signal' | 'tenantId' | 'auth' | 'log'>,
   ): Promise<ListResult<T>> {
     const { tool, route, schema, filters, match } = options;
     const limit = Math.min(options.limit ?? 20, maxPageRows);
@@ -283,14 +285,23 @@ class DipService {
         callerFilters,
       );
       pages++;
-      scan.count ??= page.numFound;
-      if (scan.count !== page.numFound) scan.countChanged = true;
+      // Each join batch has its own query, but a change affects totals for the entire walk.
+      scan.firstCount ??= page.numFound;
+      if (scan.latestCount !== undefined && scan.latestCount !== page.numFound) {
+        ctx.log.warning('DIP result count changed during pagination.', {
+          endpoint,
+          previousCount: scan.latestCount,
+          latestCount: page.numFound,
+        });
+        progress.countNotice = `DIP reported different counts for the ${endpoint} query (first ${scan.firstCount}, latest ${page.numFound}). Totals are unavailable. Follow nextCursor while present.`;
+      }
+      scan.latestCount = page.numFound;
       // Native rows count one-for-one. Keep consuming this page even after its source is exhausted.
       scan.done =
         scan.cursor === page.cursor ||
         (!joining &&
           !match &&
-          !scan.countChanged &&
+          !progress.countNotice &&
           progress.matched + page.documents.length === page.numFound);
       scan.cursor = page.cursor;
       scan.rows = page.documents;
@@ -339,21 +350,25 @@ class DipService {
     }
 
     ctx.signal.throwIfAborted();
-    const candidates = joining ? undefined : progress.scan.count;
-    const totalCount = match || joining ? (complete ? progress.matched : undefined) : candidates;
-    return {
+    const result: ListResult<T> = {
       ...notice,
       items,
       returnedCount: items.length,
       matchedSoFar: progress.matched,
-      ...(totalCount !== undefined && { totalCount }),
       ...(!complete && { nextCursor: this.checkpoint(binding, progress) }),
+      ...(joining && { proceedingFound: true }),
+    };
+    if (progress.countNotice) return { ...result, countNotice: progress.countNotice };
+    const candidates = joining ? undefined : progress.scan.firstCount;
+    const totalCount = match || joining ? (complete ? progress.matched : undefined) : candidates;
+    return {
+      ...result,
+      ...(totalCount !== undefined && { totalCount }),
       ...(match &&
         candidates !== undefined && {
           candidateCount: candidates,
           candidateCountScope: 'DIP endpoint results',
         }),
-      ...(joining && { proceedingFound: true }),
     };
   }
 

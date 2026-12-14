@@ -36,6 +36,12 @@ export const listMetadataShape = {
     .nonnegative()
     .describe('Number of matching rows through this page'),
   totalCount: z.number().int().nonnegative().optional().describe('Exact total when available'),
+  countNotice: z
+    .string()
+    .optional()
+    .describe(
+      'First and latest counts for the most recent DIP query whose count changed during pagination. Totals and candidate counts stay unavailable through the final page.',
+    ),
   nextCursor: z.string().optional().describe('Continuation for the same tool and filters'),
   candidateCount: z
     .number()

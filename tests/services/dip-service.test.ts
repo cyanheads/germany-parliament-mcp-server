@@ -190,6 +190,29 @@ it('applies the eight-request limit across concurrent service reads', async () =
   expect(fetchDip).toHaveBeenCalledTimes(9);
 });
 
+it('logs only transitions of a query count and excludes user and upstream inputs', async () => {
+  const context = createMockContext();
+  const log = vi.spyOn(context.log, 'warning');
+  fetchDip
+    .mockResolvedValueOnce(page([{ id: '1', titel: 'Antrag' }], 'private-a', 2))
+    .mockResolvedValueOnce(page([{ id: '2', titel: 'Antrag' }], 'private-b', 3))
+    .mockResolvedValueOnce(page([], 'private-c', 3))
+    .mockResolvedValueOnce(page([], 'private-c', 2));
+  const options = {
+    tool: 'bundestag_search_proceedings',
+    route: 'vorgang',
+    schema: record,
+    filters: { title: 'private query' },
+  } as const;
+  const first = await getDipService().list({ ...options, limit: 2 }, context);
+  await getDipService().list({ ...options, cursor: first.nextCursor }, context);
+  expect(log.mock.calls).toEqual([
+    [expect.any(String), { endpoint: 'vorgang', previousCount: 2, latestCount: 3 }],
+    [expect.any(String), { endpoint: 'vorgang', previousCount: 3, latestCount: 2 }],
+  ]);
+  expect(JSON.stringify(log.mock.calls)).not.toMatch(/private|fixture-key|Antrag/);
+});
+
 it('splits a source position page into bounded document queries and resumes the final batch', async () => {
   const ids = Array.from({ length: 100 }, (_, index) => `17000000000000000${100 + index}`);
   const positions = ids.map((id, index) => ({
@@ -236,11 +259,15 @@ it('splits a source position page into bounded document queries and resumes the 
     nextCursor: expect.any(String),
   });
   expect(first.totalCount).toBeUndefined();
+  expect(first).not.toHaveProperty('countNotice');
   const last = await service.list({ ...options, cursor: first.nextCursor }, context);
   expect(last).toMatchObject({ items: [], returnedCount: 0, matchedSoFar: 100, totalCount: 100 });
   expect(last.nextCursor).toBeUndefined();
+  expect(last).not.toHaveProperty('countNotice');
   const firstRequests = documentRequests.filter((url) => !url.searchParams.has('cursor'));
   expect(firstRequests.length).toBeGreaterThan(1);
+  const batchSizes = firstRequests.map((url) => url.searchParams.getAll('f.id').length);
+  expect(new Set(batchSizes).size).toBeGreaterThan(1);
   expect(firstRequests.flatMap((url) => url.searchParams.getAll('f.id'))).toEqual(ids);
   for (const url of firstRequests) {
     expect(url.searchParams.get('f.zuordnung')).toBe('BT');

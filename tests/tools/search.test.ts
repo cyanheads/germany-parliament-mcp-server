@@ -19,6 +19,21 @@ import {
 
 const fetchDip = useDip();
 
+function expectCountChange(
+  result: Parameters<typeof expectJsonParity>[0],
+  endpoint: string,
+  first: number,
+  latest: number,
+) {
+  expectJsonParity(result);
+  expect(result.structuredContent).toMatchObject({
+    countNotice: expect.stringContaining(`${endpoint} query (first ${first}, latest ${latest})`),
+  });
+  for (const field of ['totalCount', 'candidateCount', 'candidateCountScope']) {
+    expect(result.structuredContent).not.toHaveProperty(field);
+  }
+}
+
 function proceeding(id: string) {
   return {
     id,
@@ -312,6 +327,7 @@ describe('person search', () => {
       candidateCount: 8,
     });
     expect(terminal.structuredContent).not.toHaveProperty('nextCursor');
+    expect(terminal.structuredContent).not.toHaveProperty('countNotice');
     expect(text(terminal)).toContain('bundestag_list_reference');
     expectJsonParity(terminal);
   });
@@ -1065,6 +1081,82 @@ describe('activity search', () => {
 });
 
 describe('search continuations', () => {
+  it.each([1, 3])('drops a native total of 2 when DIP resumes at %i', async (latest) => {
+    fetchDip.mockResolvedValueOnce(page([proceeding('1')], 'a', 2));
+    if (latest === 1) fetchDip.mockResolvedValueOnce(page([], 'a', 1));
+    else {
+      fetchDip
+        .mockResolvedValueOnce(page([proceeding('2'), proceeding('3')], 'b', 3))
+        .mockResolvedValueOnce(page([], 'b', 3));
+    }
+    const first = await runToolContract(searchProceedings, { term: 21, limit: 1 });
+    expect(first.structuredContent).toMatchObject({ totalCount: 2 });
+    const last = await runToolContract(searchProceedings, {
+      term: 21,
+      cursor: continuation(first),
+    });
+    expectCountChange(last, 'vorgang', 2, latest);
+    expect(last.structuredContent).toMatchObject({
+      matchedSoFar: latest,
+      returnedCount: latest - 1,
+    });
+    expect(last.structuredContent).not.toHaveProperty('nextCursor');
+    expect(fetchDip).toHaveBeenCalledTimes(latest === 1 ? 2 : 3);
+  });
+
+  it('withholds candidate counts and the final filtered total after a count change', async () => {
+    const person = { titel: 'Schmidt', nachname: 'Schmidt', funktion: ['MdB'] };
+    fetchDip
+      .mockResolvedValueOnce(page([{ ...person, id: '1' }], 'a', 4))
+      .mockResolvedValueOnce(page([{ ...person, id: '2' }], 'b', 2))
+      .mockResolvedValueOnce(page([], 'b', 2));
+    const input = { term: 21, role: 'MdB' };
+    const first = await runToolContract(searchPersons, { ...input, limit: 2 });
+    expectCountChange(first, 'person', 4, 2);
+    const last = await runToolContract(searchPersons, { ...input, cursor: continuation(first) });
+    expectCountChange(last, 'person', 4, 2);
+    expect(last.structuredContent).toMatchObject({ items: [], matchedSoFar: 2 });
+    expect(last.structuredContent).not.toHaveProperty('nextCursor');
+  });
+
+  it.each(['vorgangsposition', 'drucksache'])(
+    'retains a changed %s count across the next independent join batch',
+    async (endpoint) => {
+      const position = (id: string) => ({ id, dokumentart: 'Drucksache', fundstelle: { id } });
+      const paper = (id: string) => ({
+        id,
+        titel: 'Drucksache',
+        dokumentart: 'Drucksache',
+        dokumentnummer: `21/${id}`,
+        herausgeber: 'BT',
+        datum: date,
+        aktualisiert: updatedAt,
+      });
+      const positionsChanged = endpoint === 'vorgangsposition';
+      fetchDip
+        .mockResolvedValueOnce(Response.json(proceeding('77')))
+        .mockResolvedValueOnce(page([position('1')], 'p1', positionsChanged ? 3 : 2))
+        .mockResolvedValueOnce(page([paper('1')], 'd1', positionsChanged ? 1 : 3))
+        .mockResolvedValueOnce(page([], 'd1', 1))
+        .mockResolvedValueOnce(page([position('2')], 'p2', 2))
+        .mockResolvedValueOnce(page([paper('2')], 'd2', 1))
+        .mockResolvedValueOnce(page([], 'd2', 1))
+        .mockResolvedValueOnce(page([], 'p2', 2));
+      const input = { kind: 'paper', proceedingId: '77', limit: 1 } as const;
+      const first = await runToolContract(searchDocuments, input);
+      expect(first.structuredContent).not.toHaveProperty('countNotice');
+      const next = await runToolContract(searchDocuments, {
+        ...input,
+        cursor: continuation(first),
+      });
+      expectCountChange(next, endpoint, 3, positionsChanged ? 2 : 1);
+      const last = await runToolContract(searchDocuments, { ...input, cursor: continuation(next) });
+      expectCountChange(last, endpoint, 3, positionsChanged ? 2 : 1);
+      expect(last.structuredContent).toMatchObject({ matchedSoFar: 2, items: [] });
+      expect(last.structuredContent).not.toHaveProperty('nextCursor');
+    },
+  );
+
   it('evicts the oldest continuation at the retained-byte limit and preserves newer results', async () => {
     const padding = '€'.repeat(2_097_152);
     fetchDip.mockImplementation(async (url) =>
@@ -1136,7 +1228,9 @@ describe('search continuations', () => {
         items: [{ id: '101' }],
       });
       expect(second.structuredContent).not.toHaveProperty('nextCursor');
+      expect(fetchDip).toHaveBeenCalledTimes(2);
       for (const result of [first, second]) {
+        expect(result.structuredContent).not.toHaveProperty('countNotice');
         if (limit === 100) expect(result.structuredContent).not.toHaveProperty('limitNotice');
         else
           expect(result.structuredContent).toMatchObject({
@@ -1158,6 +1252,7 @@ describe('search continuations', () => {
     const first = await runToolContract(searchProceedings, { title: 'Wasser', limit: 3 });
     expectJsonParity(first);
     expect(first.structuredContent).toMatchObject({ matchedSoFar: 3, returnedCount: 3 });
+    expectCountChange(first, 'vorgang', 3, 3);
     const next = await runToolContract(searchProceedings, {
       title: 'Wasser',
       cursor: continuation(first),
@@ -1168,6 +1263,7 @@ describe('search continuations', () => {
       matchedSoFar: 4,
       returnedCount: 1,
     });
+    expectCountChange(next, 'vorgang', 3, 4);
     expect(next.structuredContent).not.toHaveProperty('nextCursor');
   });
 
