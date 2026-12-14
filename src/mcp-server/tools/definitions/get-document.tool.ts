@@ -87,7 +87,7 @@ function citedPageRange(citation: z.infer<typeof citationSchema>) {
 export const getDocument = tool(name, {
   title: 'Get a German Parliamentary Document',
   description:
-    'Read a printed paper or plenary protocol by DIP ID or by published number and chamber. Read printed pages with positionId from bundestag_get_proceeding or supply startPage and optional endPage. Use activityPage from bundestag_search_activities as startPage to read the page where an activity starts. Page selected text by Unicode offset, start a chunk at a literal phrase with find, or list every linked proceeding.',
+    'Read a printed paper or plenary protocol by DIP ID or by published number and chamber. Read printed pages with positionId from bundestag_get_proceeding or bundestag_search_steps, or supply startPage and optional endPage. Use activityPage from bundestag_search_activities as startPage to read the page where an activity starts. Page selected text by Unicode offset, start a chunk at a literal phrase with find, or list linked proceedings, optionally by questionNumber for a paper.',
   annotations: readAnnotations,
   input: z.strictObject({
     kind: documentKindSchema,
@@ -103,8 +103,11 @@ export const getDocument = tool(name, {
       .enum(['text', 'proceedings'])
       .default('text')
       .describe(
-        'Use text to read document text by Unicode offset, or proceedings to page every linked proceeding.',
+        'Use text to read document text by Unicode offset, or proceedings to page every linked proceeding unless filtered by questionNumber.',
       ),
+    questionNumber: optionalText(
+      'Paper proceedings mode only. Supply one DIP question number such as 53, A.16 or “96, 97”. Only the linked proceedings are filtered. Document metadata covers the whole paper.',
+    ),
     positionId: optionalDipIdReference.describe(
       'Text mode only. Read the printed range cited by this DIP step. Omit startPage and endPage.',
     ),
@@ -122,7 +125,7 @@ export const getDocument = tool(name, {
       .describe('Text mode only. Zero-based Unicode code point offset, default 0.'),
     find: z
       .string()
-      .refine((value) => value.trim().length > 0, { message: 'Supply a nonblank phrase to find.' })
+      .transform((value) => (value.trim() ? value : undefined))
       .optional()
       .describe(
         'Text mode only. Find this literal phrase ignoring case at or after offsetChars in the selected DIP text or printed-page range.',
@@ -164,10 +167,14 @@ export const getDocument = tool(name, {
           .optional()
           .describe('Bundestag electoral term supplied for number lookup.'),
         positionId: z.string().optional().describe('Normalized DIP step ID for printed pages.'),
+        questionNumber: z
+          .string()
+          .optional()
+          .describe('Question number used to filter linked proceedings.'),
         startPage: printedPageInput.describe('First printed page supplied directly.'),
         endPage: printedPageInput.describe('Last printed page after applying the default.'),
       })
-      .describe('Normalized inputs used to identify the document and cited step.'),
+      .describe('Normalized document, page and proceeding selectors.'),
     mode: z.enum(['text', 'proceedings']).describe('Requested document reading mode.'),
     guidance: z.string().optional().describe('Recovery for a missing record or unavailable text.'),
     document: documentSchema
@@ -268,6 +275,7 @@ export const getDocument = tool(name, {
     const {
       kind,
       mode,
+      questionNumber,
       limit,
       cursor,
       limitChars,
@@ -278,6 +286,12 @@ export const getDocument = tool(name, {
       startPage,
       endPage,
     } = input;
+    if (questionNumber && (kind !== 'paper' || mode !== 'proceedings'))
+      throw ctx.fail('invalid_selector', 'Only paper proceedings support questionNumber.', {
+        recovery: {
+          hint: 'Use kind: "paper" and mode: "proceedings", or omit questionNumber.',
+        },
+      });
     const hasPrintedRange = startPage !== undefined || endPage !== undefined;
     const hasTextOptions =
       hasPrintedRange ||
@@ -344,6 +358,7 @@ export const getDocument = tool(name, {
       ...(expectedPublisher && { chamber: expectedPublisher }),
       ...(term !== undefined && { term }),
       ...(positionId && { positionId }),
+      ...(questionNumber && { questionNumber }),
       ...directPageRange,
     };
     const credit = {
@@ -427,7 +442,10 @@ export const getDocument = tool(name, {
           tool: name,
           route: 'vorgang',
           schema: proceedingSummaryProjection,
-          filters: kind === 'paper' ? { paperId: document.id } : { protocolId: document.id },
+          filters:
+            kind === 'paper'
+              ? { paperId: document.id, questionNumber }
+              : { protocolId: document.id },
           selector: effectiveFilters,
           limit,
           cursor,

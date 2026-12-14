@@ -253,10 +253,36 @@ it('reports distinct case-only matches across upstream pages as ambiguous', asyn
   expect(text(result)).toContain('269991');
 });
 
-it('rejects a blank phrase before HTTP', async () => {
-  const result = await runToolContract(getDocument, { ...input, find: ' \t ' });
-  expectRecovery(result, 'invalid_arguments', 'Supply a nonblank phrase to find.');
-  expect(fetchDip).not.toHaveBeenCalled();
+it('keeps surrounding spaces in a literal phrase', async () => {
+  fetchDip
+    .mockResolvedValueOnce(Response.json(paper))
+    .mockResolvedValueOnce(Response.json({ ...paper, text: 'Anlage! Anlage here' }));
+  const result = await runToolContract(getDocument, { ...input, find: ' Anlage ' });
+  expectJsonParity(result);
+  expect(result.structuredContent).toMatchObject({ matchOffset: 7, text: ' Anlage here' });
+});
+
+it('browses papers when the optional number is blank', async () => {
+  fetchDip.mockResolvedValueOnce(page([paper], 'end', 1));
+  const result = await runToolContract(searchDocuments, { kind: 'paper', documentNumber: '  ' });
+  expectJsonParity(result);
+  expect(result.structuredContent).toMatchObject({ items: [{ id: paper.id }] });
+  expect(fetchDip.mock.calls[0]?.[0].searchParams.has('f.dokumentnummer')).toBe(false);
+});
+
+it.each(['', ' \t '])('treats find %j as omitted in both modes', async (find) => {
+  fetchDip
+    .mockResolvedValueOnce(Response.json(paper))
+    .mockResolvedValueOnce(Response.json({ ...paper, text: 'DIP text' }))
+    .mockResolvedValueOnce(Response.json(paper))
+    .mockResolvedValueOnce(page([], 'end', 0));
+  const read = await runToolContract(getDocument, { ...input, find });
+  expectJsonParity(read);
+  expect(read.structuredContent).toMatchObject({ text: 'DIP text', offsetChars: 0 });
+  expect(read.structuredContent).not.toHaveProperty('matchOffset');
+  const links = await runToolContract(getDocument, { ...input, mode: 'proceedings', find });
+  expectJsonParity(links);
+  expect(links.structuredContent).toMatchObject({ found: true, proceedings: [] });
 });
 
 it('keeps an unseparated abbreviation in the literal document number', async () => {
@@ -273,11 +299,17 @@ it('keeps an unseparated abbreviation in the literal document number', async () 
 });
 
 it.each([
+  { kind: 'paper', documentNumber: 'BT-Drs.' },
+  { kind: 'paper', documentNumber: 'Drs', chamber: 'BR' },
+  { kind: 'paper', documentNumber: 'Drucksache', chamber: 'BT' },
+  { kind: 'protocol', documentNumber: 'PlPr.', chamber: 'BT' },
+  { kind: 'protocol', documentNumber: ' BR PlPr  ' },
+  { kind: 'protocol', documentNumber: 'bt - Plenarprotokoll' },
   { kind: 'paper', documentNumber: 'PlPr. 20/120', chamber: 'BT' },
   { kind: 'protocol', documentNumber: 'Drs. 20/6875', chamber: 'BT' },
   { kind: 'paper', documentNumber: 'Plenarprotokoll 20/120', chamber: 'BT' },
   { kind: 'protocol', documentNumber: 'BT-Plenarprotokoll 20/120', chamber: 'BR' },
-] as const)('rejects conflicting designations in both tools before HTTP (%j)', async (request) => {
+] as const)('rejects incomplete or conflicting designations before HTTP (%j)', async (request) => {
   expectRecovery(
     await runToolContract(searchDocuments, request),
     'invalid_reference',

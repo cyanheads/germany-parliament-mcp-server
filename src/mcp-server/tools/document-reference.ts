@@ -10,7 +10,7 @@ export function documentReference(
   number: string | undefined,
 ) {
   const prefix = number?.match(
-    /^(?:(BT|BR)(?:\s*-\s*|\s+))?(Drucksache\s+|Plenarprotokoll\s+|(?:Drs|PlPr)(?:\.\s*|\s+))/i,
+    /^(?:(BT|BR)(?:\s*-\s*|\s+))?((?:Drucksache|Plenarprotokoll)(?:\s|$)|(?:Drs|PlPr)(?:\.|\s|$))/i,
   );
   if (!prefix || !number) return { chamber: publisher, documentNumber: number };
   const [, qualifier, designation] = prefix;
@@ -22,5 +22,8 @@ export function documentReference(
       'invalid_reference',
       'The document designation conflicts with the supplied kind or chamber.',
     );
-  return { chamber: derived, documentNumber: number.slice(prefix[0].length).trim() };
+  const documentNumber = number.slice(prefix[0].length).trim();
+  if (!documentNumber)
+    throw dipError('invalid_reference', 'Supply a document number after the designation.');
+  return { chamber: derived, documentNumber };
 }

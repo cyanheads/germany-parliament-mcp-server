@@ -69,6 +69,231 @@ const paper = {
   fundstelle: { anlagen: 'Abschrift; Stellungnahme', verteildatum: '2025-04-09' },
 };
 
+it.each([undefined, '   '])(
+  'ignores an unset question filter (%s) and keeps citation metadata',
+  async (questionNumber) => {
+    fetchDip
+      .mockResolvedValueOnce(Response.json({ ...paper, vorgangsbezug_anzahl: 131 }))
+      .mockResolvedValueOnce(page([proceeding], 'one', 1))
+      .mockResolvedValueOnce(
+        page(
+          [{ ...speech, dokumentart: 'Drucksache', fundstelle: { frage_nummer: '96, 97' } }],
+          'one',
+          1,
+        ),
+      );
+    const document = await runToolContract(getDocument, {
+      kind: 'paper',
+      documentId: paper.id,
+      mode: 'proceedings',
+      ...(questionNumber !== undefined && { questionNumber }),
+    });
+    const activities = await runToolContract(searchActivities, {
+      documentKind: 'paper',
+      documentId: paper.id,
+      ...(questionNumber !== undefined && { questionNumber }),
+    });
+    expectJsonParity(document);
+    expectJsonParity(activities);
+    expect(document.structuredContent).toMatchObject({ document: { linkedProceedingCount: 131 } });
+    expect(activities.structuredContent).toMatchObject({
+      items: [{ documentCitation: { questionNumber: '96, 97' } }],
+    });
+    for (const [url] of fetchDip.mock.calls)
+      expect(url.searchParams.has('f.frage_nummer')).toBe(false);
+    for (const result of [document, activities])
+      expect(result.structuredContent).not.toHaveProperty('effectiveFilters.questionNumber');
+  },
+);
+
+const compilation = {
+  ...paper,
+  id: '292171',
+  dokumentnummer: '21/9017',
+  vorgangsbezug_anzahl: 131,
+  datum: '2026-11-06',
+  aktualisiert: '2026-12-04T09:25:05+01:00',
+};
+const paperLookup = { kind: 'paper', mode: 'proceedings', documentId: compilation.id } as const;
+const activityLookup = { documentKind: 'paper', documentId: compilation.id };
+const question = {
+  ...speech,
+  id: '1815040',
+  datum: compilation.datum,
+  aktualisiert: compilation.aktualisiert,
+  aktivitaetsart: 'Frage',
+  dokumentart: 'Drucksache',
+  fundstelle: { id: compilation.id, frage_nummer: '53' },
+};
+const answer = { ...question, id: '1815041', aktivitaetsart: 'Antwort' };
+
+it.each([
+  ['53', '292171', '21/9017', 131, '341788', '53'],
+  ['96', '292549', '21/9302', 101, '342306', '96, 97'],
+  ['97', '292549', '21/9302', 101, '342306', '96, 97'],
+  ['96, 97', '292549', '21/9302', 101, '342306', '96, 97'],
+  ['A.16', '41990', '17/11439', 37, '48911', undefined],
+  ['51-53', '5319', '16/3386', 45, '4940', '51-53'],
+] as const)(
+  'forwards %s once per search and preserves the original paper and citation',
+  async (number, id, dokumentnummer, count, proceedingId, citation) => {
+    const questionNumber = ` ${number} `;
+    const rows = citation ? [{ ...question, fundstelle: { id, frage_nummer: citation } }] : [];
+    fetchDip
+      .mockResolvedValueOnce(
+        page([{ ...compilation, id, dokumentnummer, vorgangsbezug_anzahl: count }], 'one', 1),
+      )
+      .mockResolvedValueOnce(page([], 'one', 1))
+      .mockResolvedValueOnce(page([{ ...proceeding, id: proceedingId }], 'one', 1))
+      .mockResolvedValueOnce(page(rows, 'one', rows.length));
+    const document = await runToolContract(getDocument, {
+      kind: 'paper',
+      mode: 'proceedings',
+      documentNumber: `BT-Drs. ${dokumentnummer}`,
+      questionNumber,
+    });
+    expectJsonParity(document);
+    expect(document.structuredContent).toMatchObject({
+      document: { id, linkedProceedingCount: count },
+      effectiveFilters: { questionNumber: number },
+      proceedings: [{ id: proceedingId }],
+    });
+    const activities = await runToolContract(searchActivities, {
+      documentKind: 'paper',
+      documentId: id,
+      questionNumber,
+    });
+    expectJsonParity(activities);
+    expect(activities.structuredContent).toMatchObject({
+      effectiveFilters: { questionNumber: number },
+      items: citation ? [{ documentCitation: { questionNumber: citation } }] : [],
+    });
+    if (!citation)
+      expect(activities.structuredContent).toMatchObject({
+        guidance: expect.stringContaining('questionNumber'),
+      });
+    for (const [url] of fetchDip.mock.calls) {
+      const lookup = url.pathname.endsWith('/drucksache');
+      expect(url.searchParams.getAll('f.frage_nummer')).toEqual(lookup ? [] : [number]);
+      if (!lookup) expect(url.searchParams.get('f.drucksache')).toBe(id);
+    }
+  },
+);
+
+it('intersects the question with a proceeding join and a local activity type', async () => {
+  fetchDip
+    .mockResolvedValueOnce(Response.json(proceeding))
+    .mockResolvedValueOnce(page([position], 'steps', 1))
+    .mockResolvedValueOnce(page([question, answer], 'acts', 2))
+    .mockResolvedValueOnce(page([], 'acts', 2))
+    .mockResolvedValueOnce(page([], 'steps', 1));
+  const result = await runToolContract(searchActivities, {
+    ...activityLookup,
+    proceedingId: '77',
+    questionNumber: '53',
+    activityType: 'antwort',
+  });
+  expectJsonParity(result);
+  expect(result.structuredContent).toMatchObject({ items: [{ id: '1815041' }], totalCount: 1 });
+  expect(Object.fromEntries(fetchDip.mock.calls[2]?.[0].searchParams ?? [])).toEqual({
+    'f.drucksache': '292171',
+    'f.frage_nummer': '53',
+    'f.vorgangsposition_id': '18',
+  });
+});
+
+it('distinguishes empty intersections and missing papers', async () => {
+  fetchDip
+    .mockResolvedValueOnce(Response.json(compilation))
+    .mockResolvedValueOnce(page([], 'empty', 0))
+    .mockResolvedValueOnce(page([], 'empty', 0))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }));
+  const document = await runToolContract(getDocument, {
+    ...paperLookup,
+    questionNumber: '9999999',
+  });
+  expectJsonParity(document);
+  expect(document.structuredContent).toMatchObject({ found: true, proceedings: [], totalCount: 0 });
+  const activities = await runToolContract(searchActivities, {
+    ...activityLookup,
+    questionNumber: '53',
+    positionId: '704227',
+  });
+  expectJsonParity(activities);
+  expect(activities.structuredContent).toMatchObject({
+    items: [],
+    guidance: expect.stringContaining('questionNumber'),
+  });
+  expect(fetchDip.mock.calls[2]?.[0].searchParams.get('f.vorgangsposition_id')).toBe('704227');
+  const missing = await runToolContract(getDocument, {
+    ...paperLookup,
+    documentId: '999999999',
+    questionNumber: '53',
+  });
+  expectJsonParity(missing);
+  expect(missing.structuredContent).toMatchObject({ found: false, guidance: expect.any(String) });
+  expect(missing.structuredContent).not.toHaveProperty('proceedings');
+});
+
+it('binds both continuations to the trimmed question number', async () => {
+  fetchDip.mockImplementation(async (url) => {
+    if (url.pathname.endsWith('/drucksache/292171')) return Response.json(compilation);
+    if (url.pathname.endsWith('/vorgang'))
+      return page([proceeding, { ...proceeding, id: '78' }], 'one', 2);
+    return page([question, answer], 'one', 2);
+  });
+  for (const [tool, lookup, key, id] of [
+    [getDocument, paperLookup, 'proceedings', '78'],
+    [searchActivities, activityLookup, 'items', '1815041'],
+  ] as const) {
+    const first = await runToolContract(tool, { ...lookup, questionNumber: '53', limit: 1 });
+    expectJsonParity(first);
+    const cursor = continuation(first);
+    for (const questionNumber of ['54', undefined]) {
+      const wrong = await runToolContract(tool, { ...lookup, questionNumber, cursor });
+      expect(wrong.structuredContent).toMatchObject({
+        error: { data: { reason: 'invalid_cursor' } },
+      });
+      expect(text(wrong)).toContain('Restart the same tool without its cursor');
+    }
+    const next = await runToolContract(tool, { ...lookup, questionNumber: ' 53 ', cursor });
+    expectJsonParity(next);
+    expect(next.structuredContent).toMatchObject({ [key]: [{ id }], totalCount: 2 });
+    expect(next.structuredContent).not.toHaveProperty('nextCursor');
+  }
+  for (const [url] of fetchDip.mock.calls)
+    if (url.pathname.endsWith('/drucksache/292171'))
+      expect(url.searchParams.has('f.frage_nummer')).toBe(false);
+});
+
+it('requires a paper selection and proceedings mode before calling DIP', async () => {
+  for (const args of [
+    { ...paperLookup, mode: 'text' },
+    { ...paperLookup, kind: 'protocol' },
+  ] as const) {
+    const result = await runToolContract(getDocument, { ...args, questionNumber: '53' });
+    expect(result.structuredContent).toMatchObject({
+      error: { data: { reason: 'invalid_selector' } },
+    });
+    expect(text(result)).toContain('questionNumber');
+  }
+  const missing = await runToolContract(getDocument, {
+    kind: 'paper',
+    mode: 'proceedings',
+    questionNumber: '53',
+  });
+  expect(missing.structuredContent).toMatchObject({
+    error: { data: { reason: 'invalid_reference' } },
+  });
+  expect(text(missing)).toContain('document ID');
+  for (const args of [{ personId: '42' }, { ...activityLookup, documentKind: 'protocol' }]) {
+    const result = await runToolContract(searchActivities, { ...args, questionNumber: '53' });
+    expect(result.structuredContent).toMatchObject({ error: { code: Code.InvalidParams } });
+    expect(text(result)).toContain('paper');
+  }
+  expect(fetchDip).not.toHaveBeenCalled();
+});
+
 it('preserves citation locators and the ordered proceedings debated at a step', async () => {
   fetchDip.mockResolvedValueOnce(Response.json(proceeding)).mockResolvedValueOnce(
     page(

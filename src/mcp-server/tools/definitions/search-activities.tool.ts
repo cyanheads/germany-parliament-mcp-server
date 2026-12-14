@@ -22,7 +22,7 @@ import {
 export const searchActivities = tool('bundestag_search_activities', {
   title: 'Search German Parliamentary Activities',
   description:
-    'Find speeches, questions, motions, and authorship by person, proceeding, step, document, descriptor, or subject area. Find IDs with bundestag_search_persons, bundestag_search_proceedings, bundestag_get_proceeding (step id), or bundestag_search_documents.',
+    'Find speeches, questions, motions, and authorship by person, proceeding, step, document, descriptor, or subject area. Find IDs with bundestag_search_persons, bundestag_search_proceedings, bundestag_get_proceeding (step id), or bundestag_search_documents. Narrow a paper by questionNumber. Proceeding previews may be incomplete. Pass an activity’s id as activityId to bundestag_search_steps for all linked steps.',
   annotations: readAnnotations,
   input: z
     .strictObject({
@@ -54,10 +54,19 @@ export const searchActivities = tool('bundestag_search_activities', {
       documentId: optionalField(dipId).describe(
         'DIP document ID from bundestag_search_documents. Supply documentKind with it.',
       ),
+      questionNumber: optionalText(
+        'Question number within a paper, such as 53, A.16 or “96, 97”. DIP may return a grouped citation for a single number. Supply documentKind "paper" and documentId.',
+      ),
       ...pageInput,
     })
     .superRefine((input, ctx) => {
       checkDateRange(input, ctx);
+      if (input.questionNumber && (input.documentKind !== 'paper' || !input.documentId))
+        ctx.addIssue({
+          code: 'custom',
+          path: ['questionNumber'],
+          message: 'Supply documentKind "paper" and documentId with questionNumber.',
+        });
       if (Boolean(input.documentKind) !== Boolean(input.documentId))
         ctx.addIssue({ code: 'custom', message: 'Supply documentKind and documentId together.' });
       if (input.proceedingId && input.positionId)
@@ -81,6 +90,12 @@ export const searchActivities = tool('bundestag_search_activities', {
   output: z.object({
     ...listResultShape,
     ...joinedResultShape,
+    linkedProceedingNotice: z
+      .string()
+      .optional()
+      .describe(
+        'Activities with fewer proceeding links shown than DIP reports and how to retrieve their steps.',
+      ),
     items: z.array(activitySchema).describe('Matching activities on this page.'),
   }),
   errors: [...listErrors],
@@ -106,18 +121,30 @@ export const searchActivities = tool('bundestag_search_activities', {
       },
       ctx,
     );
+    function emptyHint() {
+      if (filters.descriptor || filters.subjectArea || filters.proceedingType)
+        return 'Check the German descriptor or relax a filter. See bundestag_list_reference topics subjectAreas and proceedingTypes.';
+      if (filters.personName)
+        return 'Search by surname with bundestag_search_persons, then retry with its person ID and wider dates. Check any proceeding, step, or document filter.';
+      if (filters.questionNumber)
+        return 'Check the paper ID and questionNumber, or omit questionNumber to search across the paper.';
+      return 'Check the selected person, proceeding, step, or document ID and broaden the activity type or date filters.';
+    }
+
+    const incomplete = page.items
+      .filter(
+        ({ linkedProceedingCount, linkedProceedingPreview }) =>
+          linkedProceedingCount !== undefined &&
+          linkedProceedingCount > (linkedProceedingPreview?.length ?? 0),
+      )
+      .map(({ id }) => id);
     return {
       ...page,
+      ...(incomplete.length > 0 && {
+        linkedProceedingNotice: `Incomplete proceeding previews for activity IDs ${incomplete.join(', ')}. Pass each ID separately as activityId to bundestag_search_steps.`,
+      }),
       ...(page.proceedingFound && { verifiedProceedingId: proceedingId }),
-      ...searchContext(
-        filters,
-        page,
-        filters.descriptor || filters.subjectArea || filters.proceedingType
-          ? 'Check the German descriptor or relax a filter. See bundestag_list_reference topics subjectAreas and proceedingTypes.'
-          : filters.personName
-            ? 'Search by surname with bundestag_search_persons, then retry with its person ID and wider dates. Check any proceeding, step, or document filter.'
-            : 'Check the selected person, proceeding, step, or document ID and broaden the activity type or date filters.',
-      ),
+      ...searchContext(filters, page, emptyHint()),
     };
   },
 });

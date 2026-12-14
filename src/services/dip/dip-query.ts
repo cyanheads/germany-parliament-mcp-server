@@ -33,9 +33,14 @@ const fields = {
     commissionDocumentNumber: 'f.kom',
     promulgationCitation: 'f.verkuendung_fundstelle',
     paperId: 'f.drucksache',
+    questionNumber: 'f.frage_nummer',
     protocolId: 'f.plenarprotokoll',
   },
-  vorgangsposition: { proceedingId: 'f.vorgang', chamber: 'f.zuordnung' },
+  vorgangsposition: {
+    proceedingId: 'f.vorgang',
+    activityId: 'f.aktivitaet',
+    chamber: 'f.zuordnung',
+  },
   drucksache: {
     ...documents,
     documentType: 'f.drucksachetyp',
@@ -52,6 +57,7 @@ const fields = {
     personId: 'f.person_id',
     personName: 'f.person',
     paperId: 'f.drucksache',
+    questionNumber: 'f.frage_nummer',
     protocolId: 'f.plenarprotokoll',
     term: 'f.wahlperiode',
     activityType: null,
@@ -60,7 +66,14 @@ const fields = {
   person: { name: 'f.person', term: 'f.wahlperiode', role: null, faction: null },
 } satisfies Record<DipListRoute, Record<string, string | null>>;
 
-const idFields = new Set(['paperId', 'protocolId', 'proceedingId', 'personId', 'positionId']);
+const idFields = new Set([
+  'paperId',
+  'protocolId',
+  'proceedingId',
+  'personId',
+  'positionId',
+  'activityId',
+]);
 
 /** Trim and canonicalize a decimal record identifier without numeric conversion. */
 export function normalizeDipId(id: string): string {
