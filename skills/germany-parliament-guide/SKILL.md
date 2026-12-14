@@ -4,7 +4,7 @@ description: Follow German parliamentary proceedings to their evidence, resolve 
 license: Apache-2.0
 metadata:
   author: "cyanheads"
-  version: "1.2"
+  version: "1.3"
 ---
 
 ## Scope
@@ -15,8 +15,9 @@ Use DIP for Bundestag and Bundesrat proceedings, printed papers, plenary protoco
 
 | What you need | Where to get it |
 |---|---|
-| Proceeding ID | An item’s `id` in `bundestag_search_proceedings`, an `id` in a step’s `jointlyDebated` list, or a proceeding’s `id` in the reverse document lookup |
-| Position ID | An entry’s `id` in `bundestag_get_proceeding` → `positions` |
+| Proceeding ID | An item’s `id` in `bundestag_search_proceedings`, a step’s `proceedingId` in `bundestag_search_steps`, an `id` in a step’s `jointlyDebated` list, or a proceeding’s `id` in the reverse document lookup |
+| Activity ID | An item’s `id` in `bundestag_search_activities` |
+| Position ID | An entry’s `id` in `bundestag_get_proceeding` → `positions` or `bundestag_search_steps` → `items` |
 | Document kind and ID | A search item’s `kind` and `id` in `bundestag_search_documents`, or `documentCitation.kind` and `documentCitation.documentId` on a position or activity, when present |
 | Person ID | A matching item’s `id` in `bundestag_search_persons` |
 
@@ -33,7 +34,8 @@ For a legislative history, resolve the proceeding and page its positions. Read t
 ## Workflows
 
 - **Start with a document citation.** `BR-Drs. zu702/26` is a Bundesrat paper with its prefix and year suffix. `BR-PlPr. 1050` is a Bundesrat plenary protocol numbered by sitting. Use the designation or confirm the kind and chamber from the source. A term can narrow a reused number. If multiple matches remain, verify the candidate against the source and use its DIP ID. For a complete list of linked proceedings, page `bundestag_get_document` in `proceedings` mode. The embedded links are a preview.
-- **Follow one debate.** Pass the step’s `id` as `positionId` to `bundestag_search_activities`. Two readings can share a protocol and still have different speakers. For a written question in a compilation, use the citation’s `questionNumber` to locate it inside the paper.
+- **Follow one debate.** Pass the step’s `id` as `positionId` to `bundestag_search_activities`. Two readings can share a protocol and still have different speakers. Starting from a speech, pass its `id` as `activityId` to `bundestag_search_steps` and page through all linked steps. Follow each `proceedingId` to the legislative history.
+- **Trace a written question.** Resolve the paper first. Use its ID and the same `questionNumber` in `bundestag_get_document` (proceedings mode) for the proceeding and `bundestag_search_activities` for the question and answer. Keep the full citation even if DIP matched just one number in a group such as `96, 97`. A proceeding can exist without any recorded activities.
 - **Find a speech.** Search by surname or surname-first full name, then use the matched person ID in `bundestag_search_activities` with the German type `Rede`. When present, pass `documentCitation.activityPage` as `startPage` to read where the speech begins. The enclosing step bounds can cover a wider debate. Inspect the text to establish where the speech ends.
 - **Repeat a text read.** Keep the same page selection and text revision across chunks, and continue at the returned Unicode offset. Use `find` to jump to a phrase in that selection. Keep the phrase and pass `nextMatchOffset` as `offsetChars` until `nextMatchOffset` is null. A printed page number, a physical PDF page index and a character offset are different coordinates. Restart from offset zero if the text revision changes.
 - **Look up an older reference.** Keep the leading zeroes in GESTA references and use the electoral term to narrow reused references. For Commission references with a short year or a revision suffix, use the exact DIP spelling, such as `(96) 93 endg.` or `(2005) 305 endg./2`. Use the terms topic of `bundestag_list_reference` for historical term boundaries, including gaps and same-day transitions.

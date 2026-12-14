@@ -1,13 +1,13 @@
 <div align="center">
   <h1>@cyanheads/germany-parliament-mcp-server</h1>
   <p><b>Track German Bundestag and Bundesrat proceedings, read printed papers and plenary protocols, and find people and their speeches, questions, and other parliamentary activities via MCP. STDIO or Streamable HTTP.</b>
-  <div>7 Tools</div>
+  <div>8 Tools</div>
   </p>
 </div>
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/Version-0.2.3-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/germany-parliament-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.4.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/germany-parliament-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/germany-parliament-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.0.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
+[![Version](https://img.shields.io/badge/Version-0.2.3-blue.svg?style=flat-square)](./CHANGELOG.md) [![License](https://img.shields.io/badge/License-Apache%202.0-orange.svg?style=flat-square)](./LICENSE) [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/users/cyanheads/packages/container/package/germany-parliament-mcp-server) [![MCP SDK](https://img.shields.io/badge/MCP%20SDK-^2.5.0-green.svg?style=flat-square)](https://modelcontextprotocol.io/) [![npm](https://img.shields.io/npm/v/@cyanheads/germany-parliament-mcp-server?style=flat-square&logo=npm&logoColor=white)](https://www.npmjs.com/package/@cyanheads/germany-parliament-mcp-server) [![TypeScript](https://img.shields.io/badge/TypeScript-^7.0.2-3178C6.svg?style=flat-square)](https://www.typescriptlang.org/) [![Bun](https://img.shields.io/badge/Bun-v1.4.4-blueviolet.svg?style=flat-square)](https://bun.sh/)
 
 </div>
 
@@ -40,6 +40,7 @@ Parliamentary records from [DIP](https://dip.bundestag.de/), the joint documenta
 | `bundestag_search_documents` | Find printed papers or plenary protocols by number, chamber, term, date, or type, or the ones a proceeding's steps cite |
 | `bundestag_get_document` | Read a paper or protocol as whole-document text or as cited printed pages from the official PDF, or list its linked proceedings |
 | `bundestag_search_activities` | Find speeches, questions, and other activities by person, proceeding, debate step, printed paper, or plenary protocol |
+| `bundestag_search_steps` | List every debate or other parliamentary step linked to an activity |
 | `bundestag_search_persons` | Find people by name or electoral term, with person-level functions and term-specific roles |
 | `bundestag_list_reference` | List electoral term dates, German filter values, identifier formats, and DIP reuse terms |
 
@@ -65,6 +66,7 @@ Parliamentary records from [DIP](https://dip.bundestag.de/), the joint documenta
 ### `bundestag_search_documents` <sub>tool</sub>
 
 - `kind` is `paper` (Drucksache) or `protocol` (Plenarprotokoll); filter by `term`, `chamber`, `documentNumber` (`20/1234`, `1050`, or a designation such as `BT-Drucksache 20/6875` or `BR-Drs. zu702/26`), and date or update-time bounds. `title`, `documentType`, `originator`, and `leadMinistry` apply to papers only
+- Omit `documentNumber` or leave it blank to browse. A designation alone such as `BT-Drs.` returns `invalid_reference` in both document tools
 - `proceedingId` returns the documents that proceeding's steps cite, with `proceedingFound` and `verifiedProceedingId`
 - Rows carry a `citation` with the official `designation` and PDF URL, plus DIP's abbreviated `linkedProceedingPreview` and the full `linkedProceedingCount`; `bundestag_get_document` in `proceedings` mode lists every link. Papers can also carry ministries, attachment text and an author preview with a separate full count
 
@@ -76,7 +78,8 @@ Parliamentary records from [DIP](https://dip.bundestag.de/), the joint documenta
 - Full designations (`Plenarprotokoll`, `Drucksache`) and abbreviations (`PlPr.`, `Drs.`) accept a chamber prefix with a hyphen or space, including `BT Drs. 20/6875` and `BT-Drs.20/6875`. Number lookup ignores case and returns DIP’s spelling. When a `documentId` is paired with the wrong chamber, `invalid_reference` identifies the publisher.
 - `mode: "text"` (default) reads whole-document DIP text, the full printed pages a step cites (`positionId`), or a printed range from either a paper or a protocol (`startPage`, optional `endPage`). Printed pages come from the official PDF as `pages`, each with `printedPage` and `physicalPage`; text that can't be read comes back as `textStatus: "unavailable"` with a `textUnavailableReason` and the citation
 - Text arrives 8,000 Unicode code points at a time by default, up to 40,000 via `limitChars`; continue with `nextOffsetChars` as `offsetChars` and the returned `textRevision`. `mode: "proceedings"` pages every linked proceeding, with consent statements when DIP supplies them
-- To jump to a passage, pass `find`. Repeat the phrase and selection with `nextMatchOffset` as `offsetChars` and the same `textRevision` for the following occurrence. Offsets refer to the original Unicode text
+- In `proceedings` mode on a paper, use `questionNumber` to narrow the links to a written question. For example, `53` on `BT-Drs. 21/9017` selects proceeding `341788`. A paper with no matching question still has `found: true`
+- To jump to a passage, pass `find`. Blank phrases are ignored. Spaces around a nonblank phrase are part of the search. Repeat the phrase and selection with `nextMatchOffset` as `offsetChars` and the same `textRevision` for the following occurrence. Offsets refer to the original Unicode text
 
 ---
 
@@ -84,6 +87,15 @@ Parliamentary records from [DIP](https://dip.bundestag.de/), the joint documenta
 
 - Select by `personId` or surname-first `personName`, by `proceedingId` or a single step’s `positionId` from `bundestag_get_proceeding`, or by `documentKind` and `documentId` from `bundestag_search_documents`. Person and document selectors work with either a step or a proceeding. Select a topic with `descriptor` or `subjectArea`, alone or alongside those selectors. Narrow by `proceedingType`, case-insensitive `activityType` (such as `Rede`), `term`, or date and update-time bounds
 - Rows carry `activityType`, `personId`, `date`, a `documentCitation` with printed pages where DIP has one. For a speech, pass `documentCitation.activityPage` as `startPage` to read its opening page. The citation's `startPage` and `endPage` span the enclosing step. Results also include DIP's abbreviated `linkedProceedingPreview` with `linkedProceedingCount`; a `proceedingId` search adds `proceedingFound` and `verifiedProceedingId`
+- For a written question, supply `documentKind: "paper"`, `documentId` and `questionNumber`. DIP can match `"96"` within the citation `"96, 97"`. The result retains the whole citation
+- When the reported link count exceeds the preview length, `linkedProceedingNotice` lists the affected activity IDs. Use `bundestag_search_steps` for the full set of steps
+
+---
+
+### `bundestag_search_steps` <sub>tool</sub>
+
+- Pass an `id` from `bundestag_search_activities` as `activityId`. For example, activity `1652203` has nine steps. Use `limit` and `cursor` to page through them
+- Pass a step’s `proceedingId` to `bundestag_get_proceeding`. If the step cites printed pages, use its `id` as `positionId` with the citation’s `kind` and `documentId` in `bundestag_get_document`
 
 ---
 
@@ -116,6 +128,7 @@ Agent-friendly output:
 - Provenance: every response carries `source`, `sourceUrl`, and `reuse`, DIP results add a `processing` note on what the server changed, and documents carry their official `designation` (`BT-Drs. 21/3794`, `BR-PlPr. 1050`) and PDF links
 - Discriminated results: `found: false` with `guidance` for a missing proceeding or document, and `textStatus: "unavailable"` with a typed `textUnavailableReason` that keeps the citation
 - Exact totals only: `totalCount` appears when it is exact, `candidateCount` (scoped to DIP endpoint results) when a local filter applies, and DIP's abbreviated `linkedProceedingPreview` stays separate from `linkedProceedingCount`
+- If DIP changes the count between pages of the same query, `countNotice` reports the first and latest counts. The server omits `totalCount`, `candidateCount` and `candidateCountScope` for the rest of that traversal. Follow `nextCursor` and use `matchedSoFar` to track progress
 - Typed errors whose recovery hints name the next tool, such as `invalid_reference`, `ambiguous_document` (with candidate IDs), `position_document_mismatch`, and `text_changed`
 
 ## Getting started

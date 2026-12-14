@@ -1,6 +1,6 @@
 # germany-parliament-mcp-server - Directory Structure
 
-Generated on: 2026-12-03 20:01:03
+Generated on: 2026-12-14 22:45:06
 
 ```text
 germany-parliament-mcp-server/
@@ -159,7 +159,8 @@ germany-parliament-mcp-server/
 │   │       │   ├── search-activities.tool.ts
 │   │       │   ├── search-documents.tool.ts
 │   │       │   ├── search-persons.tool.ts
-│   │       │   └── search-proceedings.tool.ts
+│   │       │   ├── search-proceedings.tool.ts
+│   │       │   └── search-steps.tool.ts
 │   │       ├── document-reference.ts
 │   │       ├── document-text-window.ts
 │   │       └── lookup-fields.ts
@@ -199,6 +200,7 @@ germany-parliament-mcp-server/
 │       ├── read-documents.test.ts
 │       ├── read-paper-title-page.test.ts
 │       ├── read-proceedings.test.ts
+│       ├── search-steps.test.ts
 │       └── search.test.ts
 ├── .dockerignore
 ├── .env.example
@@ -222,6 +224,7 @@ germany-parliament-mcp-server/
 ├── server.json
 ├── tsconfig.build.json
 ├── tsconfig.json
+├── tsconfig.scripts.json
 └── vitest.config.ts
 ```
 

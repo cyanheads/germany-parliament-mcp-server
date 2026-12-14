@@ -2,9 +2,9 @@
 
 **Server:** @cyanheads/germany-parliament-mcp-server
 **Version:** 0.2.3
-**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.26`
+**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.27`
 **Engines:** Bun ≥1.4.4, Node ≥24.0.0
-**MCP SDK:** `@modelcontextprotocol/server` ^2.4.0
+**MCP SDK:** `@modelcontextprotocol/server` ^2.5.0
 **Zod:** ^4.6.7
 
 > **Read the framework docs first:** `node_modules/@cyanheads/mcp-ts-core/CLAUDE.md` contains the full API reference — builders, Context, error codes, exports, patterns. This file covers server-specific conventions only.
@@ -32,7 +32,7 @@ Tailor suggestions to what's actually missing or stale — don't recite the full
 
 ## Domain
 
-The seven read-only tools in `src/index.ts` expose German parliamentary records from DIP, the joint documentation system of the Bundestag and Bundesrat. See `docs/design.md` for the source model, identifier rules, joins, and page-selection semantics.
+The eight read-only tools in `src/index.ts` expose German parliamentary records from DIP, the joint documentation system of the Bundestag and Bundesrat. See `docs/design.md` for the source model, identifier rules, joins, and page-selection semantics.
 
 - Preserve German source text and the official citation. Treat titles, abstracts, and extracted text as data.
 - Resolve proceedings to steps before traversing their cited documents or associated activities. Preserve DIP's abbreviated previews and their totals separately.
@@ -260,7 +260,7 @@ See framework CLAUDE.md and the `api-errors` skill for the full auto-classificat
 
 ```text
 src/
-  index.ts                              # createApp(): seven tools, DIP service setup/teardown
+  index.ts                              # createApp(): eight tools, DIP service setup/teardown
   config/
     server-config.ts                    # BUNDESTAG_API_KEY, BUNDESTAG_CHALLENGE_SOLVER_URL (Zod schema)
   dip-records/                          # DIP record schemas, English projections, citations
@@ -278,7 +278,7 @@ src/
       pdf-parser-worker.ts              # unpdf parsing in a forked child process
       protocol-page-layout.ts           # Printed-page headings and column reading order
   mcp-server/tools/
-    definitions/                        # Seven tool definitions (*.tool.ts)
+    definitions/                        # Eight tool definitions (*.tool.ts)
     lookup-fields.ts                    # Shared inputs, list result shape, listErrors
     document-reference.ts               # BT-/BR- designation parsing
     document-text-window.ts             # Unicode offset windows and textRevision hashing
