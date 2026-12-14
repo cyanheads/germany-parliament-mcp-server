@@ -34,8 +34,7 @@ interface Solve {
 }
 
 type SolverAnswer =
-  | { kind: 'cleared'; clearance: Clearance }
-  | { kind: 'failed'; failure: string; retry: boolean };
+  { kind: 'cleared'; clearance: Clearance } | { kind: 'failed'; failure: string; retry: boolean };
 
 const answerSchema = z.object({
   status: z.string(),

@@ -19,12 +19,7 @@ const maxJsonBytes = 8 * 1024 * 1024;
 let processPacer: ReturnType<typeof createPacer> | undefined;
 
 export type DipListRoute =
-  | 'vorgang'
-  | 'vorgangsposition'
-  | 'drucksache'
-  | 'plenarprotokoll'
-  | 'aktivitaet'
-  | 'person';
+  'vorgang' | 'vorgangsposition' | 'drucksache' | 'plenarprotokoll' | 'aktivitaet' | 'person';
 export type DipDetailRoute = DipListRoute | 'drucksache-text' | 'plenarprotokoll-text';
 
 /** A positive decimal identifier as sent in DIP records. */
