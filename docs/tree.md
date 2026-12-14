@@ -1,6 +1,6 @@
 # germany-parliament-mcp-server - Directory Structure
 
-Generated on: 2026-12-14 22:45:06
+Generated on: 2026-12-14 23:03:42
 
 ```text
 germany-parliament-mcp-server/
@@ -26,6 +26,7 @@ germany-parliament-mcp-server/
 ├── changelog/
 │   ├── 0.1.x/
 │   ├── 0.2.x/
+│   ├── 0.3.x/
 │   └── template.md
 ├── docs/
 │   └── design.md

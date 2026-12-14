@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.3.0](changelog/0.3.x/0.3.0.md) — 2026-12-14
+
+Follow an activity to all its parliamentary steps and look up a written question by number within a paper.
+
 ## [0.2.3](changelog/0.2.x/0.2.3.md) — 2026-12-10
 
 Find phrases in parliamentary documents and filter activities
