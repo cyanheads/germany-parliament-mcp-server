@@ -54,7 +54,11 @@ function bundesratPaperReference(filename: string) {
   const decision = parts.decision ? '\\s*\\(Beschluss\\)' : '';
   const decisionNumber = parts.decisionNumber ? `\\s*\\(${parts.decisionNumber}\\)` : '';
   const revised = parts.revised ? '\\s*\\(neu\\)' : '';
-  return `${supplement}${prefix}${number}${decision}${decisionNumber}${revised}`;
+  const identity = `${number}${decision}${decisionNumber}${revised}`;
+  return {
+    running: `${supplement}${prefix}${identity}`,
+    title: `${supplement}Drucksache\\s*${identity}`,
+  };
 }
 
 function officialPdf(value: string) {
@@ -79,16 +83,25 @@ function officialPdf(value: string) {
     const titleMasthead = new RegExp(
       `^Deutscher Bundestag ${reference}\\n${match.period}\\. Wahlperiode \\d{1,2}\\.\\d{1,2}\\.\\d{4}$`,
     );
-    return { url, heading, columns: false, titleMasthead };
+    return {
+      url,
+      heading,
+      columns: false,
+      title: { publisher: 'BT' as const, masthead: titleMasthead },
+    };
   }
   if (match.brPaper) {
     const reference = bundesratPaperReference(match.brPaper);
     if (!reference) return;
     return {
       url,
-      heading: new RegExp(`^${numberedPaperHeading(reference)}$`),
+      title: {
+        publisher: 'BR' as const,
+        masthead: new RegExp(`^B\\s*u\\s*n\\s*d\\s*e\\s*s\\s*r\\s*a\\s*t\\s+${reference.title}$`),
+      },
+      heading: new RegExp(`^${numberedPaperHeading(reference.running)}$`),
       conflictingHeading: new RegExp(
-        `^(?!${numberedPaperHeading(reference, false)}$)${bundesratNumberedHeading}$`,
+        `^(?!${numberedPaperHeading(reference.running, false)}$)${bundesratNumberedHeading}$`,
       ),
       columns: false,
     };

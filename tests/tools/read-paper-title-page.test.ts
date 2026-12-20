@@ -1,4 +1,4 @@
-/** Tool contract for unnumbered title pages of Bundestag papers. */
+/** Tool contract for unnumbered title pages of parliamentary papers. */
 
 import { z } from '@cyanheads/mcp-ts-core';
 import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
@@ -70,6 +70,47 @@ it('carries a capped title-page range through continuation and past the final of
   });
   expect(text(pastEnd)).toContain('offsetChars 0');
   expect(fetchDip.mock.calls.filter(([request]) => String(request) === pdfUrl)).toHaveLength(1);
+});
+
+it('returns a single Bundestag title without a numbered back page', async () => {
+  fetchDip
+    .mockResolvedValueOnce(Response.json(paper))
+    .mockResolvedValueOnce(pdfResponse(syntheticPdf([btPaperTitlePage])));
+  const result = await runToolContract(getDocument, { ...input, endPage: 1 });
+  expectJsonParity(result);
+  expect(result.structuredContent).toMatchObject({
+    textStatus: 'available',
+    pages: [{ printedPage: 1, physicalPage: 1, text: expect.stringContaining('Gesetzentwurf') }],
+  });
+});
+
+it('returns a Bundesrat title and its numbered continuation', async () => {
+  fetchDip
+    .mockResolvedValueOnce(
+      Response.json({
+        ...paper,
+        herausgeber: 'BR',
+        dokumentnummer: '92/1/24',
+        fundstelle: { pdf_url: 'https://dserver.bundestag.de/brd/2024/0092-1-24.pdf' },
+      }),
+    )
+    .mockResolvedValueOnce(
+      pdfResponse(
+        syntheticPdf([
+          [{ text: 'Bundesrat Drucksache 92/1/24', x: 65, y: 746 }, 'Empfehlungen'],
+          [{ text: 'Empfehlungen, 92/1/24 - 2 -', x: 65, y: 746 }, 'Begruendung'],
+        ]),
+      ),
+    );
+  const result = await runToolContract(getDocument, input);
+  expectJsonParity(result);
+  expect(result.structuredContent).toMatchObject({
+    textStatus: 'available',
+    pages: [
+      { printedPage: 1, physicalPage: 1, text: expect.stringContaining('Empfehlungen') },
+      { printedPage: 2, physicalPage: 2, text: expect.stringContaining('Begruendung') },
+    ],
+  });
 });
 
 it('keeps the official citation and recovery for an unavailable title page', async () => {

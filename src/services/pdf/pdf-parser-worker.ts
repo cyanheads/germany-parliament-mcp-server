@@ -1,7 +1,7 @@
 /** src/services/pdf/pdf-parser-worker.ts — Isolate official PDF decoding in a disposable process. */
 
 import { getResolvedPDFJS } from 'unpdf';
-import type { PageLayout, PdfDocument } from './protocol-page-layout.js';
+import type { PageLayout, PaperTitle, PdfDocument } from './protocol-page-layout.js';
 import type { PrintedPagesResult } from './read-printed-pages.js';
 
 // Source runs load TypeScript directly. Packages ship the compiled sibling JavaScript.
@@ -10,6 +10,7 @@ const layoutPath = new URL(
   import.meta.url,
 );
 const {
+  isPrinterImprint,
   matchesTitleMasthead,
   pageText,
   printedHeading,
@@ -23,12 +24,12 @@ export type ParserRequest = {
   heading: RegExp;
   conflictingHeading?: RegExp;
   columns: boolean;
-  titleMasthead?: RegExp;
+  title?: PaperTitle;
 };
 
 async function extract(
   pdf: PdfDocument,
-  { first, last, heading, conflictingHeading, columns, titleMasthead }: Omit<ParserRequest, 'data'>,
+  { first, last, heading, conflictingHeading, columns, title }: Omit<ParserRequest, 'data'>,
 ): Promise<PrintedPagesResult> {
   if (last - first >= pdf.numPages) {
     return { status: 'unavailable', reason: 'printed_pages_unmapped' };
@@ -67,14 +68,14 @@ async function extract(
     }
     return undefined;
   }
-  async function consistentTitlePagination(): Promise<boolean> {
+  async function consistentTitlePagination(single: boolean): Promise<boolean> {
     const firstRef = (await pdf.getPage(1)).ref;
-    const secondRef = (await pdf.getPage(2)).ref;
+    const secondRef = pdf.numPages > 1 ? (await pdf.getPage(2)).ref : undefined;
     for (const [name, destination] of await pdf.getDestinations()) {
       if (!/^P\.[1-9]\d*$/u.test(name)) continue;
       const reference: unknown = destination?.[0];
       if (name === 'P.2') {
-        if ((await physicalPageFromDestination(reference)) !== 2) return false;
+        if (single || (await physicalPageFromDestination(reference)) !== 2) return false;
       } else if (reference === 0 || reference === 1) {
         return false;
       } else if (
@@ -102,29 +103,33 @@ async function extract(
   const headings = new Map<number, { physicalPage: number; layout: PageLayout } | undefined>();
   let titleLayout: PageLayout | undefined;
   if (mapped.size < last - first + 1) {
-    const cover =
-      titleMasthead && first === 1 && !mapped.has(1) && !labels && pdf.numPages > 1
-        ? await readPageLayout(pdf, 1)
-        : undefined;
-    const title =
-      cover && titleMasthead && matchesTitleMasthead(cover, titleMasthead) ? cover : undefined;
+    const candidate = first === 1 && !mapped.has(1) && !labels ? title : undefined;
+    let cover: PageLayout | undefined;
+    let single = false;
     for (let physical = 1; physical <= pdf.numPages; physical++) {
-      const layout = (physical === 1 ? cover : undefined) ?? (await readPageLayout(pdf, physical));
+      const layout = await readPageLayout(pdf, physical);
+      if (physical === 1 && candidate && matchesTitleMasthead(layout, candidate)) {
+        cover = layout;
+        single = candidate.publisher === 'BT' && pdf.numPages === 1;
+      }
       const printed = printedHeading(layout, heading, columns);
+      if (physical === 2 && cover && pdf.numPages === 2 && candidate?.publisher === 'BT') {
+        single = printed === undefined && isPrinterImprint(layout);
+      }
       if (printed === undefined) continue;
       // Check page 2 for competing headings even when the caller only asked for page 1.
-      if (!(title && printed === 2) && (printed < first || printed > last || mapped.has(printed)))
+      if (!(cover && printed === 2) && (printed < first || printed > last || mapped.has(printed)))
         continue;
       headings.set(printed, headings.has(printed) ? undefined : { physicalPage: physical, layout });
     }
     if (
-      title &&
+      cover &&
       !headings.has(1) &&
-      headings.get(2)?.physicalPage === 2 &&
-      (await consistentTitlePagination())
+      (single || headings.get(2)?.physicalPage === 2) &&
+      (await consistentTitlePagination(single))
     ) {
       mapped.set(1, 1);
-      titleLayout = title;
+      titleLayout = cover;
     }
   }
 

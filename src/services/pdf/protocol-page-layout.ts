@@ -86,14 +86,28 @@ export function printedHeading(
   return undefined;
 }
 
-/** Match the paper identity and electoral term in the first two title-page baselines. */
-export function matchesTitleMasthead(layout: PageLayout, masthead: RegExp): boolean {
+/** The publisher determines the required title baselines and pagination evidence. */
+export type PaperTitle = { masthead: RegExp; publisher: 'BT' | 'BR' };
+
+/** Bundestag titles include a second baseline for the electoral term and date. */
+export function matchesTitleMasthead(
+  layout: PageLayout,
+  { masthead, publisher }: PaperTitle,
+): boolean {
   return masthead.test(
     lines(layout.fragments.filter((fragment) => fragment.y < layout.height * 0.12))
       .map((line) => lineText(line.fragments))
       .filter(Boolean)
-      .slice(0, 2)
+      .slice(0, publisher === 'BT' ? 2 : 1)
       .join('\n'),
+  );
+}
+
+/** Only the imprint may occupy the reverse of a one-page Bundestag paper. */
+export function isPrinterImprint(layout: PageLayout): boolean {
+  if (layout.fragments.some((f) => f.y < layout.height * 0.88 && f.text.trim())) return false;
+  return /^Gesamtherstellung: .+\nVertrieb: .+\nISSN 0722-8333$/.test(
+    renderedLines(layout.fragments),
   );
 }
 

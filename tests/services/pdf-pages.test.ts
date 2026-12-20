@@ -69,7 +69,8 @@ it.each([
     { destinations: { 'P.7': 1 }, numericDestinations: true },
   ],
   ['an explicitly labeled cover', [titlePage, pageTwo], { labels: { index: 1, firstPrinted: 2 } }],
-  ['missing corroborating page', [titlePage], {}],
+  ['substantive unnumbered reverse', [titlePage, ['More text']], {}],
+  ['a destination on a single sheet', [titlePage], { destinations: { 'P.7': 0 } }],
 ] as const)('keeps printed page 1 unmapped with %s', async (_scenario, pages, options) => {
   fetchPdf.mockResolvedValueOnce(
     pdfResponse(
@@ -83,6 +84,78 @@ it.each([
     status: 'unavailable',
     reason: 'printed_pages_unmapped',
   });
+});
+
+const imprint = [
+  { text: 'Gesamtherstellung: H. Heenemann GmbH', x: 72, y: 50 },
+  { text: 'Vertrieb: Bundesanzeiger Verlag GmbH', x: 72, y: 38 },
+  { text: 'ISSN 0722-8333', x: 72, y: 26 },
+];
+
+it.each([
+  ['body above imprint', ['More text', ...imprint], {}],
+  ['numbered reverse', imprint, { destinations: { 'P.2': 1 } }],
+  ['unidentified reverse', [], {}],
+] as const)('rejects a Bundestag title with %s', async (_name, back, options) => {
+  fetchPdf.mockResolvedValueOnce(pdfResponse(syntheticPdf([titlePage, [...back]], options)));
+  await expect(read(btPaperUrl, 1)).resolves.toEqual({
+    status: 'unavailable',
+    reason: 'printed_pages_unmapped',
+  });
+});
+
+function brPage(header: string) {
+  return [{ text: header, x: 65, y: 746 }, 'Begruendung'];
+}
+
+const brDecision = 'Bundesrat Drucksache 367/23 (Beschluss)';
+const brSecond = brPage('Drucksache 367/23 (Beschluss) - 2 -');
+it.each([
+  ['wrong publisher', [brPage('Bundestag Drucksache 367/23 (Beschluss)'), brSecond]],
+  ['wrong paper', [brPage('Bundesrat Drucksache 367/24 (Beschluss)'), brSecond]],
+  ['missing decision', [brPage('Bundesrat Drucksache 367/23'), brSecond]],
+  ['wrong series', [brPage(brDecision), brPage('Drucksache 367/23 - 2 -')]],
+  ['single sheet', [brPage(brDecision)]],
+  ['duplicate header', [brPage(brDecision), brSecond, brSecond]],
+] as const)('rejects a Bundesrat title with %s', async (_name, pages) => {
+  fetchPdf.mockResolvedValueOnce(pdfResponse(syntheticPdf([...pages])));
+  await expect(read('https://dserver.bundestag.de/brd/2023/0367-23B.pdf', 1)).resolves.toEqual({
+    status: 'unavailable',
+    reason: 'printed_pages_unmapped',
+  });
+});
+
+it.each([
+  ['2023/0367-23B', 'Drucksache 367/23 (Beschluss)', 'Drucksache 367/23 (Beschluss)'],
+  ['2024/0092-1-24', 'Drucksache 92/1/24', 'Empfehlungen, 92/1/24'],
+  ['2026/0702-26(zu)', 'zu Drucksache 702/26', 'zu Drucksache 702/26'],
+  ['2024/0053-24B(zu)', 'zu Drucksache 53/24 (Beschluss)', 'zu Drucksache 53/24 (Beschluss)'],
+] as const)('reads a verified Bundesrat title and range for %s', async (path, title, header) => {
+  const url = `https://dserver.bundestag.de/brd/${path}.pdf`;
+  const pdf = syntheticPdf([
+    [{ text: `Bun d esrat ${title}`, x: 65, y: 746 }, 'Antrag'],
+    brPage(`${header} -2-`),
+  ]);
+  fetchPdf.mockImplementation(async () => pdfResponse(pdf));
+  const first = { printedPage: 1, physicalPage: 1, text: expect.stringContaining('Antrag') };
+  await expect(read(url, 1)).resolves.toMatchObject({ pages: [first] });
+  await expect(read(url, 1, 2)).resolves.toMatchObject({
+    pages: [
+      first,
+      { printedPage: 2, physicalPage: 2, text: expect.stringContaining('Begruendung') },
+    ],
+  });
+});
+
+it.each([false, true])('reads a single Bundestag title with imprint %s', async (withImprint) => {
+  const pdf = syntheticPdf(withImprint ? [titlePage, imprint] : [titlePage]);
+  fetchPdf.mockImplementation(async () => pdfResponse(pdf));
+  await expect(read(btPaperUrl, 1)).resolves.toMatchObject({
+    pages: [{ printedPage: 1, physicalPage: 1, text: expect.stringContaining('Gesetzentwurf') }],
+  });
+  const unmapped = { status: 'unavailable', reason: 'printed_pages_unmapped' };
+  await expect(read(btPaperUrl, 2)).resolves.toEqual(unmapped);
+  await expect(read(btPaperUrl, 1, 2)).resolves.toEqual(unmapped);
 });
 
 it('rejects a declared oversized PDF without waiting for its body', async () => {
