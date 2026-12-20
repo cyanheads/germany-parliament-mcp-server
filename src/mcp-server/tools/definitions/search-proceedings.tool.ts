@@ -1,6 +1,7 @@
 /** @fileoverview Find German parliamentary proceedings by title, legislative status, subject, initiator, identifiers, or date. */
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { proceedingSummaryProjection, proceedingSummarySchema } from '@/dip-records/proceeding.js';
+import { initiatorHint } from '@/reference/dip-vocabularies.js';
 import { getDipService } from '@/services/dip/dip-service.js';
 import {
   checkDateRange,
@@ -27,7 +28,13 @@ export const searchProceedings = tool('bundestag_search_proceedings', {
       proceedingType: optionalText('German proceeding type, such as Gesetzgebung.'),
       subjectArea: optionalText('DIP subject area, such as Recht.'),
       initiator: optionalText(
-        'Exact German initiating body. See bundestag_list_reference topic initiators.',
+        `Exact German initiating body. ${initiatorHint} See bundestag_list_reference topic initiators.`,
+      ),
+      originator: optionalText(
+        'Body credited on a linked printed paper, matched case-insensitively.',
+      ),
+      leadMinistry: optionalText(
+        'German name of the lead federal ministry on a linked printed paper, matched case-insensitively.',
       ),
       consultationStatus: optionalText('German consultation status, such as Verkündet.'),
       title: optionalText('Word or phrase in the German proceeding title.'),
@@ -60,13 +67,11 @@ export const searchProceedings = tool('bundestag_search_proceedings', {
       },
       ctx,
     );
+    const hint =
+      'Relax the title, date or controlled-value filter. See bundestag_list_reference topics proceedingTypes, subjectAreas, consultationStatuses, and initiators.';
     return {
       ...page,
-      ...searchContext(
-        filters,
-        page,
-        'Relax the title, date or controlled-value filter. See bundestag_list_reference topics proceedingTypes, subjectAreas, consultationStatuses, and initiators.',
-      ),
+      ...searchContext(filters, page, filters.initiator ? `${initiatorHint} ${hint}` : hint),
     };
   },
 });

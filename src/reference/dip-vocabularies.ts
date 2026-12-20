@@ -2,6 +2,10 @@
  * @fileoverview src/reference/dip-vocabularies.ts — curated DIP filter values and English glosses.
  */
 
+/** Guidance shared by the initiator reference, search input and empty results. */
+export const initiatorHint =
+  'Names vary by term. For Bundesrat initiatives, try the sponsoring Länder individually, such as Bayern. Some historical records list Bundesrat itself.';
+
 /** Examples from DIP's OpenAPI and public records; valid source values extend beyond these lists. */
 export const dipVocabularies = {
   proceedingTypes: {
@@ -105,6 +109,7 @@ export const dipVocabularies = {
       { value: 'Fraktion der CDU/CSU', englishGloss: 'CDU/CSU parliamentary group' },
       { value: 'Fraktion der FDP', englishGloss: 'FDP parliamentary group' },
       { value: 'Fraktion der SPD', englishGloss: 'SPD parliamentary group' },
+      { value: 'Fraktion DIE LINKE', englishGloss: 'The Left parliamentary group' },
       {
         value: 'Fraktion Bündnis 90/Die Grünen',
         englishGloss: 'Alliance 90/The Greens parliamentary group',

@@ -52,7 +52,9 @@ export const documentSchema = identitySchema
             personId: z
               .string()
               .optional()
-              .describe('DIP person ID for bundestag_search_activities.'),
+              .describe(
+                'Pass this personId to bundestag_search_persons for the author’s record or bundestag_search_activities for their activities.',
+              ),
             title: z.string().optional().describe('Full author title as recorded by DIP.'),
             name: z.string().optional().describe('Author name as displayed by DIP.'),
           })

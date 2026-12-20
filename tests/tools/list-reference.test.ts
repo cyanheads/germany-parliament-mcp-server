@@ -9,6 +9,21 @@ import { text, useDip } from '../helpers/dip.js';
 
 const fetchDip = useDip();
 
+it('keeps term notes separate from searchable initiator values', async () => {
+  const result = await runToolContract(listReference, { topic: 'initiators' });
+  const data = listReference.output.parse(result.structuredContent);
+  expect(data.examples).toContainEqual({
+    value: 'Fraktion DIE LINKE',
+    englishGloss: 'The Left parliamentary group',
+  });
+  expect(text(result)).toContain('Fraktion DIE LINKE: The Left parliamentary group');
+  for (const phrase of ['Kleine Anfrage', '19, 20 and 21', 'Gruppe Die Linke', 'Länder']) {
+    expect(data.note).toContain(phrase);
+    expect(text(result)).toContain(phrase);
+  }
+  expect(fetchDip).not.toHaveBeenCalled();
+});
+
 it('lists all terms in date order, including the open term', async () => {
   const result = await runToolContract(listReference, { topic: 'terms' });
   expect(result.isError).not.toBe(true);

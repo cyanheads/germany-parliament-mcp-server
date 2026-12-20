@@ -7,7 +7,7 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { escapeMarkdownInline, markdownLink } from '@cyanheads/mcp-ts-core/utils';
 import { bundestagTerms } from '@/reference/bundestag-terms.js';
 import { dipGuide } from '@/reference/dip-guide.js';
-import { dipVocabularies } from '@/reference/dip-vocabularies.js';
+import { dipVocabularies, initiatorHint } from '@/reference/dip-vocabularies.js';
 import { DIP_ATTRIBUTION } from '@/services/dip/dip-contract.js';
 
 const topicSchema = z.enum([
@@ -108,13 +108,19 @@ export const listReference = tool('bundestag_list_reference', {
           note: 'This English summary accompanies the official German reuse terms.',
           reuseGuidance: dipGuide.reuse,
         };
-      default:
+      default: {
+        const note =
+          'These examples are non-exhaustive. Pass the German value as shown. Other genuine DIP values are accepted.';
         return {
           ...attribution,
           referenceUrl: dipGuide.openApiUrl,
-          note: 'These examples are non-exhaustive. Pass the German value as shown. Other genuine DIP values are accepted.',
+          note:
+            topic === 'initiators'
+              ? `${note} ${initiatorHint} For Kleine Anfrage, use Fraktion DIE LINKE in terms 19, 20 and 21. In term 20 also search separately for Gruppe Die Linke.`
+              : note,
           ...dipVocabularies[topic],
         };
+      }
     }
   },
   format(result) {

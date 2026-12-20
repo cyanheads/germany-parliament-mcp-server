@@ -45,7 +45,12 @@ const activityCitationSchema = citationSchema.extend({
 export const activitySchema = identitySchema
   .extend({
     activityType: z.string().describe('German DIP activity type.'),
-    personId: z.string().optional().describe('DIP ID of the person associated with the activity.'),
+    personId: z
+      .string()
+      .optional()
+      .describe(
+        'Pass this personId to bundestag_search_persons for the associated person’s record.',
+      ),
     term: z.number().int().describe('Bundestag electoral term.'),
     date: z.string().describe('Activity date.'),
     updatedAt: z.string().describe('DIP record update timestamp.'),

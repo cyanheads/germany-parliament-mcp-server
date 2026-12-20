@@ -11,6 +11,11 @@ const dates = {
   updatedTo: 'f.aktualisiert.end',
 } as const;
 
+const paperCredits = {
+  originator: 'f.urheber',
+  leadMinistry: 'f.ressort_fdf',
+} as const;
+
 const documents = {
   term: 'f.wahlperiode',
   documentNumber: 'f.dokumentnummer',
@@ -24,6 +29,7 @@ const fields = {
     proceedingType: 'f.vorgangstyp',
     subjectArea: 'f.sachgebiet',
     initiator: 'f.initiative',
+    ...paperCredits,
     consultationStatus: 'f.beratungsstand',
     ...dates,
     title: 'f.titel',
@@ -45,11 +51,11 @@ const fields = {
     ...documents,
     documentType: 'f.drucksachetyp',
     title: 'f.titel',
-    originator: 'f.urheber',
-    leadMinistry: 'f.ressort_fdf',
+    ...paperCredits,
   },
   plenarprotokoll: documents,
   aktivitaet: {
+    chamber: 'f.zuordnung',
     descriptor: 'f.deskriptor',
     subjectArea: 'f.sachgebiet',
     proceedingType: 'f.vorgangstyp',
@@ -63,7 +69,7 @@ const fields = {
     activityType: null,
     ...dates,
   },
-  person: { name: 'f.person', term: 'f.wahlperiode', role: null, faction: null },
+  person: { personId: 'f.id', name: 'f.person', term: 'f.wahlperiode', role: null, faction: null },
 } satisfies Record<DipListRoute, Record<string, string | null>>;
 
 const idFields = new Set([

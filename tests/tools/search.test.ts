@@ -52,6 +52,61 @@ function proceeding(id: string) {
 }
 
 describe('proceeding search', () => {
+  it.each([
+    ['originator', 'f.urheber', 'vermittlungsausschuss'],
+    ['leadMinistry', 'f.ressort_fdf', 'bundesministerium für gesundheit'],
+  ] as const)('filters linked papers by %s and binds the cursor', async (key, param, value) => {
+    fetchDip
+      .mockResolvedValueOnce(page([proceeding('41'), proceeding('42')], 'last', 2))
+      .mockResolvedValueOnce(page([], 'end', 0));
+    const first = await runToolContract(searchProceedings, { [key]: ` ${value} `, limit: 1 });
+    expect(first.structuredContent).toMatchObject({ effectiveFilters: { [key]: value } });
+    expectJsonParity(first);
+    const wrong = await runToolContract(searchProceedings, {
+      [key]: 'Unknown',
+      cursor: continuation(first),
+    });
+    expect(wrong.structuredContent).toMatchObject({
+      error: { data: { reason: 'invalid_cursor' } },
+    });
+    expect(text(wrong)).toContain('Restart the same tool');
+    const miss = await runToolContract(searchProceedings, { [key]: 'Unknown' });
+    expect(miss.structuredContent).toMatchObject({ items: [], totalCount: 0 });
+    expect(text(miss)).not.toContain('Länder');
+    expectJsonParity(miss);
+    expect(fetchDip.mock.calls.map(([url]) => Object.fromEntries(url.searchParams))).toEqual([
+      { [param]: value },
+      { [param]: 'Unknown' },
+    ]);
+  });
+
+  it('suggests term and Land searches on an initiator miss', async () => {
+    fetchDip.mockResolvedValueOnce(page([], 'end', 0));
+    const result = await runToolContract(searchProceedings, {
+      initiator: 'Bundesrat',
+      originator: ' ',
+      leadMinistry: '',
+    });
+    expect(Object.fromEntries(fetchDip.mock.calls[0]?.[0].searchParams ?? [])).toEqual({
+      'f.initiative': 'Bundesrat',
+    });
+    expect(text(result)).toContain('Länder');
+    expect(text(result)).toContain('term');
+    expect(text(result)).toContain('bundestag_list_reference');
+    expectJsonParity(result);
+  });
+
+  it('passes historical initiators through without rewriting their spelling', async () => {
+    fetchDip.mockResolvedValueOnce(page([proceeding('41')], 'one', 1));
+    const result = await runToolContract(searchProceedings, { initiator: 'bundesrat' });
+    expect(fetchDip.mock.calls[0]?.[0].searchParams.get('f.initiative')).toBe('bundesrat');
+    expect(result.structuredContent).toMatchObject({
+      effectiveFilters: { initiator: 'bundesrat' },
+    });
+    expect(result.structuredContent).not.toHaveProperty('guidance');
+    expectJsonParity(result);
+  });
+
   it('maps the full filter set and preserves nested promulgation metadata', async () => {
     fetchDip.mockResolvedValueOnce(page([proceeding('41')], 'one', 1));
     const result = await runToolContract(searchProceedings, {
@@ -59,6 +114,8 @@ describe('proceeding search', () => {
       proceedingType: 'Gesetzgebung',
       subjectArea: 'Recht',
       initiator: 'Bundesrat',
+      originator: 'Vermittlungsausschuss',
+      leadMinistry: 'Bundesministerium für Gesundheit',
       consultationStatus: 'Verkündet',
       dateFrom: date,
       dateTo: date,
@@ -95,6 +152,8 @@ describe('proceeding search', () => {
       'f.vorgangstyp': 'Gesetzgebung',
       'f.sachgebiet': 'Recht',
       'f.initiative': 'Bundesrat',
+      'f.urheber': 'Vermittlungsausschuss',
+      'f.ressort_fdf': 'Bundesministerium für Gesundheit',
       'f.beratungsstand': 'Verkündet',
       'f.datum.start': date,
       'f.datum.end': date,
@@ -145,6 +204,77 @@ describe('proceeding search', () => {
 });
 
 describe('person search', () => {
+  it.each(['6975', ' 006975 '])('looks up %s without a name or term', async (personId) => {
+    const person = { id: '6975', titel: 'Thomas Heilmann', nachname: 'Heilmann' };
+    fetchDip.mockResolvedValueOnce(page([person], 'end', 1));
+    const result = await runToolContract(searchPersons, { personId });
+    expect(result.structuredContent).toMatchObject({
+      effectiveFilters: { personId: '6975' },
+      items: [{ id: '6975' }],
+    });
+    expectJsonParity(result);
+    expect(fetchDip.mock.calls[0]?.[0].searchParams.get('f.id')).toBe('6975');
+  });
+
+  it('binds a local role scan to the canonical person ID', async () => {
+    const person = {
+      id: '6975',
+      titel: 'Thomas Heilmann',
+      nachname: 'Heilmann',
+      funktion: ['MdB'],
+    };
+    fetchDip
+      .mockResolvedValueOnce(page([person], 'end', 1))
+      .mockResolvedValueOnce(page([], 'end', 1));
+    const first = await runToolContract(searchPersons, {
+      personId: '006975',
+      role: 'MdB',
+      limit: 1,
+    });
+    const input = { cursor: continuation(first), role: 'MdB' };
+    const wrong = await runToolContract(searchPersons, { ...input, personId: '7516' });
+    expect(wrong.structuredContent).toMatchObject({
+      error: { data: { reason: 'invalid_cursor' } },
+    });
+    expect(text(wrong)).toContain('Restart the same tool');
+    const last = await runToolContract(searchPersons, { ...input, personId: '6975' });
+    expect(last.structuredContent).toMatchObject({ items: [], totalCount: 1 });
+    expect(last.structuredContent).not.toHaveProperty('guidance');
+    expectJsonParity(last);
+  });
+
+  it('intersects ID with person filters and retains faction guidance', async () => {
+    fetchDip.mockImplementation(async () => page([], 'end', 0));
+    const result = await runToolContract(searchPersons, {
+      personId: '6975',
+      name: 'Schmidt',
+      term: 1,
+      role: 'MdB',
+      faction: 'SPD',
+    });
+    expect(Object.fromEntries(fetchDip.mock.calls[0]?.[0].searchParams ?? [])).toEqual({
+      'f.id': '6975',
+      'f.person': 'Schmidt',
+      'f.wahlperiode': '1',
+    });
+    expect(result.structuredContent).toMatchObject({ items: [], totalCount: 0 });
+    expect(result.structuredContent).toMatchObject({
+      guidance: expect.stringContaining('personId'),
+    });
+    expect(text(result)).toContain('personFactions');
+    expectJsonParity(result);
+    const miss = await runToolContract(searchPersons, { personId: '999999999' });
+    expect(miss.structuredContent).toMatchObject({ guidance: expect.stringContaining('personId') });
+    expectJsonParity(miss);
+  });
+
+  it.each(['0', '1x', ' '])('rejects an invalid or absent ID %j', async (personId) => {
+    const result = await runToolContract(searchPersons, { personId });
+    expect(result.structuredContent).toMatchObject({ error: { code: Code.InvalidParams } });
+    expect(text(result)).toContain('bundestag_search_persons');
+    expect(fetchDip).not.toHaveBeenCalled();
+  });
+
   it.each(['Präsidentin', 'präsidentin'])(
     'matches full German role %s across main and term-specific fields',
     async (role) => {
@@ -420,7 +550,7 @@ describe('person search', () => {
     expect(fetchDip).toHaveBeenCalledTimes(2);
   });
 
-  it('requires name or term', async () => {
+  it('rejects role alone', async () => {
     const result = await runToolContract(searchPersons, { name: '  ', role: 'MdB' });
     expect(result).toMatchObject({
       isError: true,
@@ -727,6 +857,41 @@ describe('activity search', () => {
     };
   }
 
+  it.each([
+    ['Deutscher Bundestag', 'BT'],
+    ['bundesrat', 'BR'],
+    ['Bundesversammlung', 'BV'],
+    ['Europakammer', 'EK'],
+    [' ', undefined],
+  ] as const)('normalizes chamber %s on direct activities', async (chamber, code) => {
+    fetchDip.mockResolvedValueOnce(page([], 'end', 0));
+    const result = await runToolContract(searchActivities, { personId: '7516', chamber });
+    expect(result.structuredContent).toMatchObject({ items: [], totalCount: 0 });
+    expect(searchActivities.output.parse(result.structuredContent).effectiveFilters.chamber).toBe(
+      code,
+    );
+    expect(fetchDip.mock.calls[0]?.[0].searchParams.get('f.zuordnung')).toBe(code ?? null);
+    expectJsonParity(result);
+  });
+
+  it('accepts equivalent chambers on continuation and rejects a different chamber', async () => {
+    fetchDip.mockResolvedValueOnce(page([activity('1'), activity('2')], 'end', 2));
+    const first = await runToolContract(searchActivities, {
+      personId: '7516',
+      chamber: 'bt',
+      limit: 1,
+    });
+    const input = { personId: '7516', cursor: continuation(first) };
+    const wrong = await runToolContract(searchActivities, { ...input, chamber: 'BR' });
+    expect(wrong.structuredContent).toMatchObject({
+      error: { data: { reason: 'invalid_cursor' } },
+    });
+    expect(text(wrong)).toContain('Restart the same tool');
+    const last = await runToolContract(searchActivities, { ...input, chamber: 'Bundestag' });
+    expect(last.structuredContent).toMatchObject({ items: [{ id: '2' }] });
+    expectJsonParity(last);
+  });
+
   it('selects a topic independently and binds all native filters to its continuation', async () => {
     fetchDip
       .mockResolvedValueOnce(page([activity('1')], 'next', 2))
@@ -961,6 +1126,7 @@ describe('activity search', () => {
     const result = await runToolContract(searchActivities, {
       proceedingId: '77',
       personId: ' 00042 ',
+      chamber: 'BT',
       activityType: 'Rede',
       descriptor: 'Klimaschutz',
       subjectArea: 'Umwelt',
@@ -1008,9 +1174,16 @@ describe('activity search', () => {
     expect(batches[0]?.[0].searchParams.get('f.datum.start')).toBe(date);
     expect(batches[0]?.[0].searchParams.has('f.aktivitaetsart')).toBe(false);
     for (const [url] of batches) {
+      expect(url.searchParams.get('f.zuordnung')).toBe('BT');
       expect(url.searchParams.get('f.deskriptor')).toBe('Klimaschutz');
       expect(url.searchParams.get('f.sachgebiet')).toBe('Umwelt');
       expect(url.searchParams.get('f.vorgangstyp')).toBe('Gesetzgebung');
+    }
+    for (const [url] of fetchDip.mock.calls) {
+      if (url.pathname.endsWith('/vorgangsposition')) {
+        expect(url.searchParams.get('f.vorgang')).toBe('77');
+        expect(url.searchParams.has('f.zuordnung')).toBe(false);
+      }
     }
   });
 
@@ -1046,6 +1219,8 @@ describe('activity search', () => {
   it.each([
     {},
     { personId: '1', personName: 'Schmidt' },
+    { chamber: 'BR' },
+    { chamber: 'ZZ', personId: '1' },
     { personId: '0' },
     { positionId: '0' },
     { positionId: '639200', documentId: '5590' },

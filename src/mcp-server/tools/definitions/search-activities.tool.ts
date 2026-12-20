@@ -4,6 +4,7 @@ import { activityProjection, activitySchema } from '@/dip-records/activity.js';
 import { documentKindSchema } from '@/dip-records/citation.js';
 import { getDipService } from '@/services/dip/dip-service.js';
 import {
+  chamber,
   checkDateRange,
   dateInput,
   dipId,
@@ -27,6 +28,7 @@ export const searchActivities = tool('bundestag_search_activities', {
   input: z
     .strictObject({
       ...dateInput,
+      chamber,
       term,
       descriptor: optionalText('German indexing descriptor, such as Klimaschutz.'),
       subjectArea: optionalText(

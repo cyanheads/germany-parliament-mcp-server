@@ -3,8 +3,10 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { personProjection, personSchema } from '@/dip-records/person.js';
 import { getDipService } from '@/services/dip/dip-service.js';
 import {
+  dipId,
   listErrors,
   listResultShape,
+  optionalField,
   optionalText,
   pageInput,
   personName,
@@ -20,11 +22,14 @@ function matchesValue(value: string | undefined, normalized: string) {
 export const searchPersons = tool('bundestag_search_persons', {
   title: 'Search German Parliamentary Persons',
   description:
-    'Find people indexed by DIP, including members of the Bundestag, Bundesrat and federal government. Supply a name or electoral term. Use the returned ID with bundestag_search_activities.',
+    'Find people indexed by DIP, including members of the Bundestag, Bundesrat and federal government. Supply a personId, name or electoral term. Use the returned ID with bundestag_search_activities.',
   annotations: readAnnotations,
   input: z
     .strictObject({
       term,
+      personId: optionalField(dipId).describe(
+        'DIP person ID from an activity or a paper’s authorPreview. Additional filters narrow this lookup.',
+      ),
       name: personName,
       role: optionalText(
         'Whole German function or qualifier, such as MdB, matched case-insensitively. A term limits nested roles to that term and filters main-record matches by person coverage. DIP does not date the main-record function by term.',
@@ -34,8 +39,8 @@ export const searchPersons = tool('bundestag_search_persons', {
       ),
       ...pageInput,
     })
-    .refine((input) => !!input.name || !!input.term, {
-      message: 'Supply a name or an electoral term.',
+    .refine((input) => !!input.personId || !!input.name || !!input.term, {
+      message: 'Supply a name or an electoral term, or look up a person by personId.',
     }),
   output: z.object({
     ...listResultShape,
@@ -82,14 +87,15 @@ export const searchPersons = tool('bundestag_search_persons', {
       },
       ctx,
     );
+    const hint = faction
+      ? 'Try a surname alone or remove the faction, role, or term. See bundestag_list_reference topic personFactions.'
+      : 'Try a surname alone or remove the role or term. Call bundestag_list_reference for German role examples.';
     return {
       ...page,
       ...searchContext(
         filters,
         page,
-        faction
-          ? 'Try a surname alone or remove the faction, role, or term. See bundestag_list_reference topic personFactions.'
-          : 'Try a surname alone or remove the role or term. Call bundestag_list_reference for German role examples.',
+        filters.personId ? `Check personId before combining it with other filters. ${hint}` : hint,
       ),
     };
   },
