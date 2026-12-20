@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.3.1](changelog/0.3.x/0.3.1.md) — 2026-12-19
+
+Find passages across typography variants, read unnumbered title pages and narrow DIP searches by person ID, chamber or linked paper.
+
 ## [0.3.0](changelog/0.3.x/0.3.0.md) — 2026-12-14
 
 Follow an activity to all its parliamentary steps and look up a written question by number within a paper.
