@@ -3,6 +3,7 @@
 import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { afterEach, expect, it, vi } from 'vitest';
 import { getDocument } from '@/mcp-server/tools/definitions/get-document.tool.js';
+import { documentTextWindow } from '@/mcp-server/tools/document-text-window.js';
 import { disposePrintedPages } from '@/services/pdf/read-printed-pages.js';
 import {
   continuation,
@@ -111,6 +112,97 @@ it('reads Unicode DIP text verbatim', async () => {
   expect(second.structuredContent).toMatchObject({ text: ' Z', endOffsetChars: 7, textRevision });
   expect(second.structuredContent).not.toHaveProperty('nextOffsetChars');
   expect(second.structuredContent).not.toHaveProperty('matchOffset');
+});
+
+it('folds Unicode simple case without expanding letters or dropping punctuation', async () => {
+  fetchDip.mockImplementation(async (url) =>
+    Response.json(url.pathname.includes('-text/') ? { ...paper, text: 'Kςẞ. ı İ ß ﬀ' } : paper),
+  );
+  const input = { kind: 'paper', documentId: '101' } as const;
+  const match = await read({ ...input, find: 'KΣß.' });
+  expectJsonParity(match);
+  expect(match.structuredContent).toMatchObject({ matchOffset: 0 });
+  for (const find of ['i', 'ss', 'ff', '.*']) {
+    const miss = await read({ ...input, find });
+    expectJsonParity(miss);
+    expect(miss.structuredContent).toMatchObject({ matchOffset: null });
+  }
+});
+
+it('finds equivalent typography and resumes at the later exact phrase', async () => {
+  const phrase = '"A-B"';
+  const source = '🗳„a—b“  "A-B"';
+  fetchDip.mockImplementation(async (url) =>
+    Response.json(url.pathname.includes('-text/') ? { ...paper, text: source } : paper),
+  );
+  const input = { kind: 'paper', documentId: '101', find: phrase } as const;
+  const first = await read({ ...input, limitChars: 5 });
+  expectJsonParity(first);
+  expect(first.structuredContent).toMatchObject({
+    text: '„a—b“',
+    matchOffset: 1,
+    nextMatchOffset: 8,
+  });
+  const { textRevision } = getDocument.output.parse(first.structuredContent);
+  const next = await read({ ...input, offsetChars: 8, textRevision });
+  expectJsonParity(next);
+  expect(next.structuredContent).toMatchObject({
+    text: phrase,
+    matchOffset: 8,
+    nextMatchOffset: null,
+    textRevision,
+  });
+});
+
+it.each([
+  ['a\u00a0\u2002\u2003\u2009\nb', 'A B', 0, null],
+  ['‚A‘ ’B’', "'a'  'b'", 0, null],
+  ['a–a—a‑a−a', 'a-a', 0, 2],
+  ['a-a-a', 'a−a', 0, 2],
+  ['🗳   a', ' a', 1, 2],
+  ['X Anlage', ' Anlage ', null, null],
+  ['Anlage ', ' Anlage ', null, null],
+  ['Kos-\nten', 'Kosten', null, null],
+  ['Öl', 'Ol', null, null],
+  ['„A“', "'A'", null, null],
+] as const)('matches %j against %j', async (source, find, matchOffset, nextMatchOffset) => {
+  expect(await documentTextWindow({ text: source }, 0, 50, find)).toMatchObject({
+    matchOffset,
+    nextMatchOffset,
+  });
+});
+
+it('resumes inside a whitespace run without returning an earlier start', async () => {
+  const source = { text: '🗳  \nA' };
+  expect(await documentTextWindow(source, 2, 4, ' A')).toMatchObject({
+    matchOffset: 2,
+    nextMatchOffset: 3,
+    text: ' \nA',
+  });
+  expect(await documentTextWindow(source, 4, 4, ' A')).toMatchObject({ matchOffset: null });
+});
+
+it('matches typography across printed pages in original coordinates', async () => {
+  const bytes = syntheticPdf([['Cover'], ['🗳A–'], ['B  C']], {
+    labels: { index: 1, firstPrinted: 7 },
+  });
+  fetchDip.mockResolvedValueOnce(Response.json(paper)).mockResolvedValueOnce(pdfResponse(bytes));
+  const result = await read({
+    kind: 'paper',
+    documentId: '101',
+    startPage: 7,
+    endPage: 8,
+    find: 'a-b\nc',
+  });
+  expectJsonParity(result);
+  expect(result.structuredContent).toMatchObject({
+    matchOffset: 1,
+    nextMatchOffset: null,
+    pages: [
+      { text: 'A–', offsetChars: 1 },
+      { text: 'B C', offsetChars: 3 },
+    ],
+  });
 });
 
 it('locates and resumes literal Unicode matches with their original offsets', async () => {

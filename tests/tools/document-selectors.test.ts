@@ -7,6 +7,7 @@ import { afterEach, expect, it } from 'vitest';
 import { getDocument } from '@/mcp-server/tools/definitions/get-document.tool.js';
 import { getProceeding } from '@/mcp-server/tools/definitions/get-proceeding.tool.js';
 import { searchDocuments } from '@/mcp-server/tools/definitions/search-documents.tool.js';
+import { documentReference } from '@/mcp-server/tools/document-reference.js';
 import { disposePrintedPages } from '@/services/pdf/read-printed-pages.js';
 import { date, expectJsonParity, page, text, updatedAt, useDip } from '../helpers/dip.js';
 import { pdfResponse, syntheticPdf } from '../helpers/synthetic-pdf.js';
@@ -144,6 +145,9 @@ it.each([
   ['paper', 'Drs 20/6875', 'BT', 'BT', '20/6875', '/api/v1/drucksache'],
   ['paper', 'BT-Drs.20/6875', undefined, 'BT', '20/6875', '/api/v1/drucksache'],
   ['paper', 'BT Drs. 20/6875', undefined, 'BT', '20/6875', '/api/v1/drucksache'],
+  ['paper', 'BT–Drs. 20/6875', undefined, 'BT', '20/6875', '/api/v1/drucksache'],
+  ['paper', 'BR-Drs. 367/23 (B)', undefined, 'BR', '367/23(B)', '/api/v1/drucksache'],
+  ['paper', '608/26 (neu)', 'BR', 'BR', '608/26(neu)', '/api/v1/drucksache'],
   ['paper', 'Drs.20/6875', 'BT', 'BT', '20/6875', '/api/v1/drucksache'],
   ['protocol', 'BT-PlPr.20/120', undefined, 'BT', '20/120', '/api/v1/plenarprotokoll'],
   ['paper', 'Drs. 20/6875', 'BT', 'BT', '20/6875', '/api/v1/drucksache'],
@@ -253,6 +257,22 @@ it('reports distinct case-only matches across upstream pages as ambiguous', asyn
   expect(text(result)).toContain('269991');
 });
 
+it.each(['-', '–', '—', '‑', '−', ' '])(
+  'accepts chamber separator %s without changing number identity',
+  (separator) => {
+    expect(documentReference('protocol', undefined, `BT${separator}PlPr.20/120`)).toEqual({
+      chamber: 'BT',
+      documentNumber: '20/120',
+    });
+    expect(
+      documentReference('paper', undefined, `BR${separator}Drucksache ZU0105/26 (b) (2)`),
+    ).toEqual({
+      chamber: 'BR',
+      documentNumber: 'ZU0105/26(b)(2)',
+    });
+  },
+);
+
 it('keeps surrounding spaces in a literal phrase', async () => {
   fetchDip
     .mockResolvedValueOnce(Response.json(paper))
@@ -300,6 +320,8 @@ it('keeps an unseparated abbreviation in the literal document number', async () 
 
 it.each([
   { kind: 'paper', documentNumber: 'BT-Drs.' },
+  { kind: 'paper', documentNumber: 'BT‑Drs.' },
+  { kind: 'paper', documentNumber: 'BT–Drs.20/6875', chamber: 'BR' },
   { kind: 'paper', documentNumber: 'Drs', chamber: 'BR' },
   { kind: 'paper', documentNumber: 'Drucksache', chamber: 'BT' },
   { kind: 'protocol', documentNumber: 'PlPr.', chamber: 'BT' },

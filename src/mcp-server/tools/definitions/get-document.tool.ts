@@ -87,7 +87,7 @@ function citedPageRange(citation: z.infer<typeof citationSchema>) {
 export const getDocument = tool(name, {
   title: 'Get a German Parliamentary Document',
   description:
-    'Read a printed paper or plenary protocol by DIP ID or by published number and chamber. Read printed pages with positionId from bundestag_get_proceeding or bundestag_search_steps, or supply startPage and optional endPage. Use activityPage from bundestag_search_activities as startPage to read the page where an activity starts. Page selected text by Unicode offset, start a chunk at a literal phrase with find, or list linked proceedings, optionally by questionNumber for a paper.',
+    'Read a printed paper or plenary protocol by DIP ID or by published number and chamber. Read printed pages with positionId from bundestag_get_proceeding or bundestag_search_steps, or supply startPage and optional endPage. Use activityPage from bundestag_search_activities as startPage to read the page where an activity starts. Page selected text by Unicode offset, start a chunk at a phrase with find, or list linked proceedings, optionally by questionNumber for a paper.',
   annotations: readAnnotations,
   input: z.strictObject({
     kind: documentKindSchema,
@@ -95,7 +95,7 @@ export const getDocument = tool(name, {
       'Positive decimal DIP ID from bundestag_search_documents or a step citation. Omit documentNumber and term when using an ID.',
     ),
     documentNumber: optionalText(
-      'Published number with source prefixes and suffixes. Accepts Drucksache, Drs., Plenarprotokoll and PlPr. Supply chamber or qualify the designation with BT or BR followed by a hyphen or space.',
+      'Published number with source prefixes and suffixes. Accepts Drucksache, Drs., Plenarprotokoll and PlPr. Supply chamber or qualify the designation with BT or BR followed by a hyphen, dash variant or space. Spaces before parenthesized paper suffixes are optional.',
     ),
     chamber,
     term,
@@ -128,7 +128,7 @@ export const getDocument = tool(name, {
       .transform((value) => (value.trim() ? value : undefined))
       .optional()
       .describe(
-        'Text mode only. Find this literal phrase ignoring case at or after offsetChars in the selected DIP text or printed-page range.',
+        'Text mode only. Find a phrase at or after offsetChars in the selected DIP text or printed pages. Ignore case and treat whitespace runs, dash variants (- – — ‑ −) and straight or curly quotes of the same kind as equivalent. Leading and trailing spaces require whitespace. Blank phrases are ignored.',
       ),
     limitChars: z
       .number()
@@ -176,7 +176,10 @@ export const getDocument = tool(name, {
       })
       .describe('Normalized document, page and proceeding selectors.'),
     mode: z.enum(['text', 'proceedings']).describe('Requested document reading mode.'),
-    guidance: z.string().optional().describe('Recovery for a missing record or unavailable text.'),
+    guidance: z
+      .string()
+      .optional()
+      .describe('Recovery for a missing record, unmatched question or unavailable text.'),
     document: documentSchema
       .optional()
       .describe('Document metadata, official designation and source URLs.'),
@@ -452,7 +455,17 @@ export const getDocument = tool(name, {
         },
         ctx,
       );
-      return { ...result, ...page, proceedings: items };
+      return {
+        ...result,
+        ...page,
+        proceedings: items,
+        ...(questionNumber &&
+          !page.nextCursor &&
+          page.matchedSoFar === 0 && {
+            guidance:
+              'Use the DIP question number, such as 53 or A.16, or omit questionNumber to list all proceedings for this paper.',
+          }),
+      };
     }
 
     let positionCitation: z.infer<typeof citationSchema> | undefined;

@@ -153,6 +153,7 @@ it.each([
       questionNumber,
     });
     expectJsonParity(document);
+    expect(document.structuredContent).not.toHaveProperty('guidance');
     expect(document.structuredContent).toMatchObject({
       document: { id, linkedProceedingCount: count },
       effectiveFilters: { questionNumber: number },
@@ -202,6 +203,19 @@ it('intersects the question with a proceeding join and a local activity type', a
   });
 });
 
+it.each(['', '  ', undefined])(
+  'omits question guidance on an unfiltered walk (%j)',
+  async (questionNumber) => {
+    fetchDip
+      .mockResolvedValueOnce(Response.json(compilation))
+      .mockResolvedValueOnce(page([], 'end', 0));
+    const result = await runToolContract(getDocument, { ...paperLookup, questionNumber });
+    expectJsonParity(result);
+    expect(result.structuredContent).toMatchObject({ found: true, proceedings: [] });
+    expect(result.structuredContent).not.toHaveProperty('guidance');
+  },
+);
+
 it('distinguishes empty intersections and missing papers', async () => {
   fetchDip
     .mockResolvedValueOnce(Response.json(compilation))
@@ -214,6 +228,10 @@ it('distinguishes empty intersections and missing papers', async () => {
   });
   expectJsonParity(document);
   expect(document.structuredContent).toMatchObject({ found: true, proceedings: [], totalCount: 0 });
+  expect(document.structuredContent).toMatchObject({
+    guidance: expect.stringContaining('omit questionNumber'),
+    effectiveFilters: { questionNumber: '9999999' },
+  });
   const activities = await runToolContract(searchActivities, {
     ...activityLookup,
     questionNumber: '53',

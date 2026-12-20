@@ -9,10 +9,12 @@ export function documentReference(
   publisher: z.infer<typeof chamber>,
   number: string | undefined,
 ) {
-  const prefix = number?.match(
-    /^(?:(BT|BR)(?:\s*-\s*|\s+))?((?:Drucksache|Plenarprotokoll)(?:\s|$)|(?:Drs|PlPr)(?:\.|\s|$))/i,
+  const normalized =
+    kind === 'paper' ? number?.replace(/([\d)])\s+(?=\([^()\s]+\))/gu, '$1') : number;
+  const prefix = normalized?.match(
+    /^(?:(BT|BR)(?:\s*[-–—‑−]\s*|\s+))?((?:Drucksache|Plenarprotokoll)(?:\s|$)|(?:Drs|PlPr)(?:\.|\s|$))/i,
   );
-  if (!prefix || !number) return { chamber: publisher, documentNumber: number };
+  if (!prefix || !normalized) return { chamber: publisher, documentNumber: normalized };
   const [, qualifier, designation] = prefix;
   const derived =
     qualifier === undefined ? publisher : qualifier.toUpperCase() === 'BT' ? 'BT' : 'BR';
@@ -22,7 +24,7 @@ export function documentReference(
       'invalid_reference',
       'The document designation conflicts with the supplied kind or chamber.',
     );
-  const documentNumber = number.slice(prefix[0].length).trim();
+  const documentNumber = normalized.slice(prefix[0].length).trim();
   if (!documentNumber)
     throw dipError('invalid_reference', 'Supply a document number after the designation.');
   return { chamber: derived, documentNumber };

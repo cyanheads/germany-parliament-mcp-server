@@ -31,36 +31,76 @@ type PrintedText = Pick<
   'printedPage' | 'physicalPage' | 'text'
 >;
 
-function codePointLength(text: string): number {
-  let length = 0;
-  for (const _point of text) length += 1;
-  return length;
+function searchPoint(point: string) {
+  if (/\s/u.test(point)) return ' ';
+  if ('–—‑−'.includes(point)) return '-';
+  if ('“”„'.includes(point)) return '"';
+  if ('‘’‚'.includes(point)) return "'";
+  return point;
 }
 
 function findTextOffsets(text: string, phrase: string, start: number) {
-  let startIndex = 0;
-  let points = 0;
-  for (const point of text) {
-    if (points === start) break;
-    startIndex += point.length;
-    points += 1;
+  const needle: string[] = [];
+  for (const point of phrase) {
+    const token = searchPoint(point);
+    if (token !== ' ' || needle.at(-1) !== ' ') needle.push(token);
   }
-  const pattern = new RegExp(RegExp.escape(phrase), 'giu');
-  pattern.lastIndex = startIndex;
-  const first = pattern.exec(text);
-  if (!first) return { matchOffset: null, nextMatchOffset: null };
 
-  // Advance one code point from the start to include overlapping matches.
-  for (const point of first[0]) {
-    pattern.lastIndex = first.index + point.length;
-    break;
+  // Delegate simple Unicode folding to /iu, without expanding letters such as ß.
+  const patterns = new Map<string, RegExp>();
+  function matches(index: number, token: string) {
+    const expected = needle[index];
+    if (expected === token) return true;
+    if (expected === undefined || !/\p{Cased}/u.test(expected)) return false;
+    let pattern = patterns.get(expected);
+    if (!pattern) {
+      pattern = new RegExp(RegExp.escape(expected), 'iu');
+      patterns.set(expected, pattern);
+    }
+    return pattern.test(token);
   }
-  const next = pattern.exec(text);
-  const matchOffset = start + codePointLength(text.slice(startIndex, first.index));
-  const nextMatchOffset = next
-    ? matchOffset + codePointLength(text.slice(first.index, next.index))
-    : null;
-  return { matchOffset, nextMatchOffset };
+
+  // KMP retains overlapping matches and scans the source once, even for repeated prefixes.
+  const prefix = new Uint32Array(needle.length);
+  function advance(length: number, token: string) {
+    while (!matches(length, token)) {
+      if (!length) return 0;
+      length = prefix[length - 1] ?? 0;
+    }
+    return length + 1;
+  }
+  let length = 0;
+  for (const [index, token] of needle.entries()) {
+    if (index === 0) continue;
+    length = advance(length, token);
+    prefix[index] = length;
+  }
+
+  // Only the last needle-length source offsets can still start a match.
+  const offsets = new Uint32Array(needle.length);
+  let matchOffset: number | null = null;
+  let offset = -1;
+  let position = 0;
+  let space = false;
+  length = 0;
+  for (const point of text) {
+    if (++offset < start) continue;
+    const token = searchPoint(point);
+    if (space && token === ' ') continue;
+    space = token === ' ';
+    offsets[position] = offset;
+    position = (position + 1) % needle.length;
+    length = advance(length, token);
+    if (length !== needle.length) continue;
+    const hit = offsets[position] ?? 0;
+    if (matchOffset !== null) return { matchOffset, nextMatchOffset: hit };
+    matchOffset = hit;
+    // A leading whitespace run can supply several overlapping starts.
+    if (needle[0] === ' ' && (offsets[(position + 1) % needle.length] ?? 0) > hit + 1)
+      return { matchOffset, nextMatchOffset: hit + 1 };
+    length = prefix[length - 1] ?? 0;
+  }
+  return { matchOffset, nextMatchOffset: null };
 }
 
 /** Compute one code point window over the chosen text source, with global offsets. */
