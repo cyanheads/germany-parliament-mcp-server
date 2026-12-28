@@ -70,11 +70,9 @@ worker-configuration.d.ts
 # APPLICATION SPECIFIC
 # =============================================================================
 .storage/
-repomix-output*
 /data/
 docs/api/
 docs/idea.md
-docs/devdocs.md
 .mcp.json
 .claude/
 .agents/
