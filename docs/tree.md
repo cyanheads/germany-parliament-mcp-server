@@ -1,6 +1,6 @@
 # germany-parliament-mcp-server - Directory Structure
 
-Generated on: 2026-12-14 23:03:42
+Generated on: 2026-12-28 13:48:41
 
 ```text
 germany-parliament-mcp-server/
@@ -134,7 +134,6 @@ germany-parliament-mcp-server/
 │   ├── lint-mcp.ts
 │   ├── lint-packaging.ts
 │   ├── list-skills.ts
-│   ├── prune-musl-packages.ts
 │   ├── release-github.ts
 │   └── tree.ts
 ├── skills/
@@ -164,6 +163,7 @@ germany-parliament-mcp-server/
 │   │       │   └── search-steps.tool.ts
 │   │       ├── document-reference.ts
 │   │       ├── document-text-window.ts
+│   │       ├── empty-search-guidance.ts
 │   │       └── lookup-fields.ts
 │   ├── reference/
 │   │   ├── bundestag-terms.ts
@@ -175,11 +175,14 @@ germany-parliament-mcp-server/
 │   │   │   ├── dip-client.ts
 │   │   │   ├── dip-contract.ts
 │   │   │   ├── dip-query.ts
-│   │   │   └── dip-service.ts
+│   │   │   ├── dip-service.ts
+│   │   │   └── person-phrases.ts
 │   │   ├── pdf/
 │   │   │   ├── pdf-parser-worker.ts
 │   │   │   ├── protocol-page-layout.ts
 │   │   │   └── read-printed-pages.ts
+│   │   ├── xml/
+│   │   │   └── read-speech.ts
 │   │   └── read-response-bytes.ts
 │   └── index.ts
 ├── tests/
@@ -191,9 +194,11 @@ germany-parliament-mcp-server/
 │   │   └── pdf-worker-packaging.test.ts
 │   ├── services/
 │   │   ├── dip-challenge.test.ts
+│   │   ├── dip-query.test.ts
 │   │   ├── dip-service.test.ts
 │   │   ├── pdf-pages.test.ts
-│   │   └── pdf-worker.test.ts
+│   │   ├── pdf-worker.test.ts
+│   │   └── read-speech.test.ts
 │   └── tools/
 │       ├── dip-research.test.ts
 │       ├── document-selectors.test.ts
@@ -201,6 +206,8 @@ germany-parliament-mcp-server/
 │       ├── read-documents.test.ts
 │       ├── read-paper-title-page.test.ts
 │       ├── read-proceedings.test.ts
+│       ├── read-speech.test.ts
+│       ├── search-guidance.test.ts
 │       ├── search-steps.test.ts
 │       └── search.test.ts
 ├── .dockerignore
