@@ -1,7 +1,6 @@
 /** tests/tools/search.test.ts — public DIP search contracts across MCP result surfaces. */
 
 import { JsonRpcErrorCode as Code } from '@cyanheads/mcp-ts-core/errors';
-import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { searchActivities } from '@/mcp-server/tools/definitions/search-activities.tool.js';
 import { searchDocuments } from '@/mcp-server/tools/definitions/search-documents.tool.js';
@@ -12,6 +11,7 @@ import {
   date,
   expectJsonParity,
   page,
+  runToolContract,
   text,
   updatedAt,
   useDip,
@@ -52,6 +52,32 @@ function proceeding(id: string) {
 }
 
 describe('proceeding search', () => {
+  it.each(['term', 'limit'])('rejects an empty numeric %s before querying DIP', async (key) => {
+    const tool: Parameters<typeof runToolContract>[0] = searchProceedings;
+    fetchDip.mockResolvedValueOnce(page([], 'end', 0));
+    const result = await runToolContract(tool, { [key]: '' });
+    expect(result.structuredContent).toMatchObject({
+      error: { data: { reason: 'invalid_arguments' } },
+    });
+    expect(text(result)).toContain(key);
+    expect(fetchDip).not.toHaveBeenCalled();
+  });
+
+  it('ignores blank text and a blank cursor without dropping the other filters', async () => {
+    fetchDip.mockResolvedValueOnce(page([], 'end', 0));
+    const result = await runToolContract(searchProceedings, {
+      term: 20,
+      title: '   ',
+      proceedingType: 'Gesetzgebung',
+      cursor: ' ',
+    });
+    expectJsonParity(result);
+    expect(searchProceedings.output.parse(result.structuredContent).effectiveFilters).toEqual({
+      term: 20,
+      proceedingType: 'Gesetzgebung',
+    });
+  });
+
   it.each([
     ['originator', 'f.urheber', 'vermittlungsausschuss'],
     ['leadMinistry', 'f.ressort_fdf', 'bundesministerium für gesundheit'],
@@ -181,7 +207,9 @@ describe('proceeding search', () => {
     expect(
       searchProceedings.output.parse(result.structuredContent).effectiveFilters,
     ).not.toHaveProperty('dateFrom');
-    expect(text(result)).toContain('bundestag_list_reference');
+    expect(text(result)).toContain('German words in the title');
+    expect(text(result)).not.toContain('bundestag_list_reference');
+    expect(text(result)).not.toContain('dateFrom');
     expectJsonParity(result);
   });
 
@@ -204,6 +232,161 @@ describe('proceeding search', () => {
 });
 
 describe('person search', () => {
+  it.each([
+    ['Dr. von Notz, Konstantin', 'Notz Konstantin'],
+    ['VON NOTZ', 'NOTZ'],
+    ['von der Leyen, Ursula', 'Leyen Ursula'],
+    ['Gräfin vom Hagen', 'Hagen'],
+    ['Graefin vom Hagen', 'Hagen'],
+    ['Fürst von Bismarck', 'Bismarck'],
+    ['Fürst Fugger von Glött', 'Fugger von Glött'],
+    ['Fuerst zu Oettingen-Wallerstein', 'Oettingen-Wallerstein'],
+    ['Dr von Notz', 'Notz'],
+    ['Prof Dr Lammert', 'Lammert'],
+    ['Dr.-Ing. Schmidt', 'Schmidt'],
+    ['Dr. h. c. (Univ Kyiv) Kohl', 'Kohl'],
+    ['Dr. Dr. h.c. Schmidt', 'Schmidt'],
+    ['Prof. h.c. Dr. Meyer', 'Meyer'],
+    ['Ph.D. De Masi', 'De Masi'],
+    ['von und zu Guttenberg', 'Guttenberg'],
+    ['Prof. Dr. Lammert', 'Lammert'],
+    ['Dr. De Ridder, Daniela', 'De Ridder Daniela'],
+    ['Dr. De Masi', 'De Masi'],
+    ['van dos Freiherr Freifrau Freiin Schmidt', 'Schmidt'],
+    ['Baron Baronin Prinz Prinzessin Graf Schmidt', 'Schmidt'],
+  ])('keeps the longest matching phrase for %s', async (name, phrase) => {
+    const person = { id: '1', titel: phrase, nachname: phrase };
+    fetchDip.mockImplementation(async (url) =>
+      url.searchParams.get('f.person') === phrase ? page([person], 'end', 1) : page([], 'end', 0),
+    );
+    const result = await runToolContract(searchPersons, { name });
+    expectJsonParity(result);
+    expect(result.structuredContent).toMatchObject({
+      effectiveFilters: { name: phrase },
+      items: [{ id: '1' }],
+    });
+    const probes = fetchDip.mock.calls.map(([url]) => url.searchParams.get('f.person'));
+    expect(probes[0]).toBe(name.replaceAll(',', ''));
+    expect(probes.at(-1)).toBe(phrase);
+  });
+
+  it.each(['Fürst', 'Fürst, Max', 'Prof, Anna', 'Fuerstenberg Max', 'Drake, Anna', 'Ing. Meyer'])(
+    'keeps a literal name %s without probing a shorter phrase',
+    async (name) => {
+      fetchDip.mockResolvedValueOnce(page([], 'end', 0));
+      const result = await runToolContract(searchPersons, { name });
+      expectJsonParity(result);
+      expect(fetchDip.mock.calls.map(([url]) => url.searchParams.get('f.person'))).toEqual([
+        name.replaceAll(',', ''),
+      ]);
+    },
+  );
+
+  it('keeps a comma-marked surname behind titles on a complete miss', async () => {
+    fetchDip.mockImplementation(async () => page([], 'end', 0));
+    const result = await runToolContract(searchPersons, { name: 'Dr. Graf, Dagmar' });
+    expectJsonParity(result);
+    expect(result.structuredContent).toMatchObject({
+      effectiveFilters: { name: 'Dr. Graf Dagmar' },
+      items: [],
+    });
+    expect(fetchDip.mock.calls.map(([url]) => url.searchParams.get('f.person'))).toEqual([
+      'Dr. Graf Dagmar',
+      'Graf Dagmar',
+    ]);
+  });
+
+  it('keeps a literal match when ID, term and local filters miss', async () => {
+    fetchDip
+      .mockResolvedValueOnce(page([{ id: '1718' }], 'end', 1))
+      .mockImplementation(async () => page([], 'end', 0));
+    const result = await runToolContract(searchPersons, {
+      name: 'De Ridder',
+      term: 20,
+      personId: '6975',
+      role: 'MdB',
+    });
+    expectJsonParity(result);
+    expect(result.structuredContent).toMatchObject({
+      effectiveFilters: { name: 'De Ridder', term: 20, personId: '6975' },
+      items: [],
+    });
+    expect(fetchDip.mock.calls.map(([url]) => Object.fromEntries(url.searchParams))).toEqual([
+      { 'f.person': 'De Ridder' },
+      { 'f.id': '6975', 'f.person': 'De Ridder', 'f.wahlperiode': '20' },
+      { 'f.id': '6975', 'f.person': 'De Ridder', 'f.wahlperiode': '20', cursor: 'end' },
+    ]);
+  });
+
+  it('can still answer an exact filtered person query when the independent name probe fails', async () => {
+    fetchDip
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(
+        page([{ id: '1718', titel: 'Daniela De Ridder', nachname: 'De Ridder' }], 'end', 1),
+      );
+    const result = await runToolContract(searchPersons, { name: 'De Ridder', personId: '1718' });
+    expectJsonParity(result);
+    expect(result.structuredContent).toMatchObject({
+      effectiveFilters: { name: 'De Ridder' },
+      items: [{ id: '1718' }],
+    });
+    expect(fetchDip.mock.calls[1]?.[0].searchParams.get('f.id')).toBe('1718');
+  });
+
+  it('propagates failed probes without trying shorter names', async () => {
+    fetchDip
+      .mockResolvedValueOnce(page([], 'end', 0))
+      .mockResolvedValueOnce(new Response(null, { status: 400 }));
+    const result = await runToolContract(searchPersons, { name: 'Dr. von Notz' });
+    expect(result.structuredContent).toMatchObject({
+      error: { data: { reason: 'dip_rejected_request' } },
+    });
+    expect(text(result)).toContain('dip_rejected_request');
+    expect(fetchDip).toHaveBeenCalledTimes(2);
+  });
+
+  it('bounds probes for arbitrary runs of titles', async () => {
+    fetchDip.mockImplementation(async () => page([], 'end', 0));
+    const name = `${'Dr. '.repeat(2000)}Graf`;
+    const result = await runToolContract(searchPersons, { name });
+    expectJsonParity(result);
+    expect(result.structuredContent).toMatchObject({ effectiveFilters: { name } });
+    expect(fetchDip.mock.calls.length).toBeLessThanOrEqual(8);
+  });
+
+  it('stops name resolution mid-probe when the caller cancels', async () => {
+    const controller = new AbortController();
+    fetchDip.mockResolvedValueOnce(page([], 'end', 0)).mockImplementationOnce(async () => {
+      controller.abort(new DOMException('Name lookup cancelled.', 'AbortError'));
+      return page([], 'end', 0);
+    });
+    const result = await runToolContract(
+      searchPersons,
+      { name: 'Dr. von Notz' },
+      { context: { signal: controller.signal } },
+    );
+    expect(result.structuredContent).toMatchObject({ error: { code: Code.RequestCancelled } });
+    expect(text(result)).toContain('Name lookup cancelled.');
+    expect(fetchDip).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['Graf', 'Graf'],
+    ['Graf, Dagmar', 'Graf Dagmar'],
+    ['Notz Konstantin von', 'Notz Konstantin von'],
+    ['Vonder, Anna', 'Vonder Anna'],
+    ['De Masi', 'De Masi'],
+  ])('preserves the literal phrase for %s', async (name, phrase) => {
+    fetchDip.mockResolvedValueOnce(page([{ id: '1', titel: phrase, nachname: phrase }], 'end', 1));
+    const result = await runToolContract(searchPersons, { name });
+    expectJsonParity(result);
+    expect(result.structuredContent).toMatchObject({
+      effectiveFilters: { name: phrase },
+      items: [{ id: '1' }],
+    });
+    expect(fetchDip.mock.calls.map(([url]) => url.searchParams.get('f.person'))).toEqual([phrase]);
+  });
+
   it.each(['6975', ' 006975 '])('looks up %s without a name or term', async (personId) => {
     const person = { id: '6975', titel: 'Thomas Heilmann', nachname: 'Heilmann' };
     fetchDip.mockResolvedValueOnce(page([person], 'end', 1));
@@ -839,6 +1022,123 @@ describe('document search', () => {
 });
 
 describe('activity search', () => {
+  it('keeps the literal activity query after a person miss across capped pages', async () => {
+    const row = {
+      ...activity('1'),
+      vorgangsbezug: [{ id: '2', titel: 'Antrag', vorgangstyp: 'Antrag' }],
+    };
+    const rows = Array.from({ length: 100 }, (_, index) => ({ ...row, id: String(index + 1) }));
+    fetchDip
+      .mockResolvedValueOnce(page([], 'end', 0))
+      .mockResolvedValueOnce(page([], 'end', 0))
+      .mockResolvedValueOnce(page(rows, 'more', 101))
+      .mockResolvedValueOnce(page([{ ...row, id: '101' }], 'end', 101));
+    const input = { personName: 'Dr. Graf, Dagmar', limit: 101 };
+    const first = await runToolContract(searchActivities, input);
+    expectJsonParity(first);
+    expect(first.structuredContent).toMatchObject({
+      effectiveFilters: { personName: 'Dr. Graf Dagmar' },
+      limitNotice: expect.any(String),
+      returnedCount: 100,
+      linkedProceedings: [{ activityIds: rows.map((entry) => entry.id) }],
+    });
+    const last = await runToolContract(searchActivities, { ...input, cursor: continuation(first) });
+    expectJsonParity(last);
+    expect(last.structuredContent).toMatchObject({
+      linkedProceedings: [{ activityIds: ['101'] }],
+      returnedCount: 1,
+    });
+    expect(fetchDip.mock.calls.map(([url]) => url.searchParams.get('f.person'))).toEqual([
+      'Dr. Graf Dagmar',
+      'Graf Dagmar',
+      'Dr. Graf Dagmar',
+      'Dr. Graf Dagmar',
+    ]);
+  });
+
+  it('keeps literal activities through a person outage without trying a broader name', async () => {
+    fetchDip
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(page([activity('11'), activity('12')], 'end', 2));
+    const input = { personName: 'De Ridder', limit: 1 };
+    const first = await runToolContract(searchActivities, input);
+    expectJsonParity(first);
+    expect(first.structuredContent).toMatchObject({
+      effectiveFilters: { personName: 'De Ridder' },
+      items: [{ id: '11' }],
+    });
+    const last = await runToolContract(searchActivities, { ...input, cursor: continuation(first) });
+    expectJsonParity(last);
+    expect(last.structuredContent).toMatchObject({ items: [{ id: '12' }], matchedSoFar: 2 });
+    expect(
+      fetchDip.mock.calls.map(([url]) => [
+        url.pathname.split('/').at(-1),
+        url.searchParams.get('f.person'),
+      ]),
+    ).toEqual([
+      ['person', 'De Ridder'],
+      ['aktivitaet', 'De Ridder'],
+    ]);
+  });
+
+  it('does not turn an unresolved name into a confirmed empty activity search', async () => {
+    fetchDip
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(page([], 'end', 0));
+    const result = await runToolContract(searchActivities, { personName: 'von Notz' });
+    expect(result.structuredContent).toMatchObject({
+      error: { data: { reason: 'dip_unauthorized' } },
+    });
+    expect(text(result)).toContain('BUNDESTAG_API_KEY');
+    expect(fetchDip.mock.calls[1]?.[0].searchParams.get('f.person')).toBe('von Notz');
+    expect(fetchDip).toHaveBeenCalledTimes(2);
+  });
+
+  it('resolves once by name alone, retaining the decision through a filtered join and cursor', async () => {
+    fetchDip
+      .mockResolvedValueOnce(page([], 'end', 0))
+      .mockResolvedValueOnce(page([{ id: '1191' }], 'end', 1))
+      .mockResolvedValueOnce(Response.json(proceeding('77')))
+      .mockResolvedValueOnce(page([{ id: '1' }], 'a', 2))
+      .mockResolvedValueOnce(page([activity('1')], 'end', 1))
+      .mockResolvedValueOnce(page([], 'end', 1))
+      .mockResolvedValueOnce(page([{ id: '2' }], 'b', 2))
+      .mockResolvedValueOnce(page([activity('2')], 'end', 1))
+      .mockResolvedValueOnce(page([], 'end', 1))
+      .mockResolvedValueOnce(page([], 'b', 2));
+    const input = {
+      personName: 'von Notz',
+      proceedingId: '77',
+      activityType: 'rede',
+      dateFrom: date,
+    };
+    const first = await runToolContract(searchActivities, { ...input, limit: 1 });
+    expectJsonParity(first);
+    const cursor = continuation(first);
+    for (const personName of ['von, Notz', 'Notz']) {
+      const wrong = await runToolContract(searchActivities, { ...input, cursor, personName });
+      expect(wrong.structuredContent).toMatchObject({
+        error: { data: { reason: 'invalid_cursor' } },
+      });
+    }
+    const last = await runToolContract(searchActivities, { ...input, cursor });
+    expectJsonParity(last);
+    expect(last.structuredContent).toMatchObject({
+      effectiveFilters: { personName: 'Notz', dateFrom: date },
+      totalCount: 2,
+      linkedProceedings: [],
+      items: [{ id: '2' }],
+    });
+    const urls = fetchDip.mock.calls.map(([url]) => url);
+    expect(urls.filter((url) => url.pathname.endsWith('/person')).map((url) => url.search)).toEqual(
+      ['?f.person=von+Notz', '?f.person=Notz'],
+    );
+    for (const url of urls.filter((url) => url.pathname.endsWith('/aktivitaet'))) {
+      expect(url.searchParams.get('f.person')).toBe('Notz');
+      expect(url.searchParams.get('f.datum.start')).toBe(date);
+    }
+  });
+
   it('requires a selector even with a local activity type and term', async () => {
     const result = await runToolContract(searchActivities, { activityType: 'Rede', term: 20 });
     expect(result.structuredContent).toMatchObject({ error: { code: Code.InvalidParams } });
@@ -1150,10 +1450,16 @@ describe('activity search', () => {
             page: '351 B',
             pdfUrl: 'https://dserver.bundestag.de/protocol.pdf#P.351',
           },
-          linkedProceedingPreview: [{ id: '201', positionName: 'Beratung' }],
-          linkedProceedingCount: 11,
         },
         { id: '66' },
+      ],
+      linkedProceedings: [
+        {
+          activityIds: ['65', '66'],
+          preview: [{ id: '201', positionName: 'Beratung' }],
+          count: 11,
+          allStepsVia: '65',
+        },
       ],
     });
     expect(result.structuredContent).not.toHaveProperty('candidateCount');

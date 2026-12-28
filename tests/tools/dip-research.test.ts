@@ -1,7 +1,6 @@
 /** @fileoverview DIP research filters, record metadata, and citation contracts. */
 
 import { JsonRpcErrorCode as Code } from '@cyanheads/mcp-ts-core/errors';
-import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { expect, it } from 'vitest';
 import { getDocument } from '@/mcp-server/tools/definitions/get-document.tool.js';
 import { getProceeding } from '@/mcp-server/tools/definitions/get-proceeding.tool.js';
@@ -10,17 +9,82 @@ import { searchActivities } from '@/mcp-server/tools/definitions/search-activiti
 import { searchDocuments } from '@/mcp-server/tools/definitions/search-documents.tool.js';
 import { searchPersons } from '@/mcp-server/tools/definitions/search-persons.tool.js';
 import { searchProceedings } from '@/mcp-server/tools/definitions/search-proceedings.tool.js';
+import { dipQuery } from '@/services/dip/dip-query.js';
 import {
   continuation,
   date,
   expectJsonParity,
   page,
+  runToolContract,
   text,
   updatedAt,
   useDip,
 } from '../helpers/dip.js';
 
 const fetchDip = useDip();
+
+it.each([
+  ['Frage 53', '53'],
+  ['53.', '53'],
+  ['frAge 053.', '053'],
+  ['Frage A.16.', 'A.16'],
+  ['Frage 96, 97.', '96, 97'],
+  ['Frage 51-53.', '51-53'],
+  ['Frage 3a.', '3a'],
+] as const)('routes printed %s on both question endpoints', async (questionNumber, native) => {
+  fetchDip
+    .mockResolvedValueOnce(Response.json(compilation))
+    .mockResolvedValueOnce(page([], 'empty', 0))
+    .mockResolvedValueOnce(page([], 'empty', 0));
+  const document = await runToolContract(getDocument, { ...paperLookup, questionNumber });
+  const activities = await runToolContract(searchActivities, { ...activityLookup, questionNumber });
+  for (const result of [document, activities]) {
+    expectJsonParity(result);
+    expect(result.structuredContent).toMatchObject({
+      effectiveFilters: { questionNumber },
+      guidance: expect.stringContaining('questionNumber'),
+    });
+  }
+  for (const [url] of fetchDip.mock.calls.slice(1))
+    expect(url.searchParams.getAll('f.frage_nummer')).toEqual([native]);
+});
+
+it.each([
+  ['ST 16776/24', '16776/24', 'COM/2024/576', '2024', '576', ''],
+  ['st 016776/24 INIT', '016776/24', 'com/2024/0576 FINAL', '2024', '0576', ''],
+  ['ST 16990/1/09 REV 1', '16990/1/09 REV 1', 'KOM(2009) 648 endg./2', '2009', '648', '/2'],
+  ['ST 16990/1/09 REV 1', '16990/1/09 REV 1', 'COM/2009/648 final/2', '2009', '648', '/2'],
+] as const)(
+  'translates %s with %s and %s',
+  async (councilDocumentNumber, council, commissionDocumentNumber, year, serial, revision) => {
+    fetchDip.mockResolvedValueOnce(page([proceeding], 'one', 1));
+    const request = { councilDocumentNumber, commissionDocumentNumber };
+    const result = await runToolContract(searchProceedings, request);
+    expectJsonParity(result);
+    expect(result.structuredContent).toMatchObject({
+      effectiveFilters: request,
+      items: [{ id: '77' }],
+    });
+    const params = fetchDip.mock.calls[0]?.[0].searchParams;
+    expect(params?.getAll('f.ratsdok')).toEqual([council]);
+    expect(params?.getAll('f.kom')).toEqual([
+      `(${year}) ${serial} endg.${revision}`,
+      `(${year})${serial} endg.${revision}`,
+    ]);
+  },
+);
+
+it.each([
+  ['councilDocumentNumber', 'f.ratsdok', 'WK 15879/24 INIT'],
+  ['councilDocumentNumber', 'f.ratsdok', 'EG 34/15'],
+  ['councilDocumentNumber', 'f.ratsdok', '16990/1/09 REV 1'],
+  ['commissionDocumentNumber', 'f.kom', 'COM/2024/576 final annex'],
+  ['questionNumber', 'f.frage_nummer', 'Frage 53..'],
+  ['questionNumber', 'f.frage_nummer', 'Frage 53 und Anlage'],
+  ['questionNumber', 'f.frage_nummer', 'Frage'],
+])('keeps %s literal in %s for %s', (key, param, number) => {
+  expect(dipQuery('vorgang', { [key]: number }).params.getAll(param)).toEqual([number]);
+});
 
 it('advertises the DIP proceeding type for EU proposals', async () => {
   const result = await runToolContract(listReference, { topic: 'proceedingTypes' });
@@ -267,7 +331,7 @@ it('binds both continuations to the trimmed question number', async () => {
     const first = await runToolContract(tool, { ...lookup, questionNumber: '53', limit: 1 });
     expectJsonParity(first);
     const cursor = continuation(first);
-    for (const questionNumber of ['54', undefined]) {
+    for (const questionNumber of ['54', 'Frage 53.', undefined]) {
       const wrong = await runToolContract(tool, { ...lookup, questionNumber, cursor });
       expect(wrong.structuredContent).toMatchObject({
         error: { data: { reason: 'invalid_cursor' } },
@@ -634,6 +698,12 @@ it('binds Commission references into continuation cursors', async () => {
   });
   expectJsonParity(first);
   const cursor = continuation(first);
+  const alias = await runToolContract(searchProceedings, {
+    commissionDocumentNumber: 'COM/2024/576 final',
+    cursor,
+  });
+  expect(alias.structuredContent).toMatchObject({ error: { data: { reason: 'invalid_cursor' } } });
+  expect(text(alias)).toContain('Restart the same tool without its cursor');
   const wrong = await runToolContract(searchProceedings, {
     commissionDocumentNumber: '(2024) 577',
     cursor,

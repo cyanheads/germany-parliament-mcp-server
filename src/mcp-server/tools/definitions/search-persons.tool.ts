@@ -51,7 +51,7 @@ export const searchPersons = tool('bundestag_search_persons', {
     const { term } = filters;
     const role = filters.role?.toLocaleLowerCase('de');
     const faction = filters.faction?.toLocaleLowerCase('de');
-    const page = await getDipService().list<z.infer<typeof personSchema>>(
+    const { resolvedName, ...page } = await getDipService().list<z.infer<typeof personSchema>>(
       {
         tool: 'bundestag_search_persons',
         route: 'person',
@@ -87,16 +87,9 @@ export const searchPersons = tool('bundestag_search_persons', {
       },
       ctx,
     );
-    const hint = faction
-      ? 'Try a surname alone or remove the faction, role, or term. See bundestag_list_reference topic personFactions.'
-      : 'Try a surname alone or remove the role or term. Call bundestag_list_reference for German role examples.';
     return {
       ...page,
-      ...searchContext(
-        filters,
-        page,
-        filters.personId ? `Check personId before combining it with other filters. ${hint}` : hint,
-      ),
+      ...searchContext({ ...filters, name: resolvedName }, page),
     };
   },
 });

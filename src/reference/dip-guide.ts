@@ -43,6 +43,24 @@ export const dipGuide = {
       guidance:
         'Use an uppercase letter and preserve leading zeroes. Add the electoral term when a reference recurs.',
     },
+    {
+      name: 'EU Council document',
+      example: '16776/24',
+      guidance:
+        'Use councilDocumentNumber in bundestag_search_proceedings. Preserve revision numbers.',
+    },
+    {
+      name: 'European Commission document',
+      example: 'COM(2024) 576',
+      guidance:
+        'Use commissionDocumentNumber in bundestag_search_proceedings. Keep the DIP spelling for historical or revised references.',
+    },
+    {
+      name: 'Bundesgesetzblatt citation',
+      example: 'BGBl I 2024, 324',
+      guidance:
+        'Use promulgationCitation in bundestag_search_proceedings with the series, year and publication number.',
+    },
   ],
   reuse: [
     'Attribute redistributed or processed DIP data to Deutscher Bundestag/Bundesrat – DIP and identify any changes.',

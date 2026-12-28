@@ -16,6 +16,8 @@ const paperCredits = {
   leadMinistry: 'f.ressort_fdf',
 } as const;
 
+const linkedDocument = { paperId: 'f.drucksache', protocolId: 'f.plenarprotokoll' } as const;
+
 const documents = {
   term: 'f.wahlperiode',
   documentNumber: 'f.dokumentnummer',
@@ -38,14 +40,20 @@ const fields = {
     councilDocumentNumber: 'f.ratsdok',
     commissionDocumentNumber: 'f.kom',
     promulgationCitation: 'f.verkuendung_fundstelle',
-    paperId: 'f.drucksache',
+    ...linkedDocument,
     questionNumber: 'f.frage_nummer',
-    protocolId: 'f.plenarprotokoll',
   },
   vorgangsposition: {
     proceedingId: 'f.vorgang',
     activityId: 'f.aktivitaet',
     chamber: 'f.zuordnung',
+    ...linkedDocument,
+    term: 'f.wahlperiode',
+    ...dates,
+    proceedingType: 'f.vorgangstyp',
+    documentType: 'f.drucksachetyp',
+    title: 'f.titel',
+    ...paperCredits,
   },
   drucksache: {
     ...documents,
@@ -62,9 +70,8 @@ const fields = {
     positionId: 'f.vorgangsposition_id',
     personId: 'f.person_id',
     personName: 'f.person',
-    paperId: 'f.drucksache',
+    ...linkedDocument,
     questionNumber: 'f.frage_nummer',
-    protocolId: 'f.plenarprotokoll',
     term: 'f.wahlperiode',
     activityType: null,
     ...dates,
@@ -93,12 +100,46 @@ export function normalizeDipPersonName(name: string): string {
   return name.replaceAll(',', ' ').trim().replace(/\s+/gu, ' ');
 }
 
-/** Search both modern DIP spellings, preserving historical and revision references exactly. */
+/** Keep DIP literals intact. Expand only whole modern references to both DIP spellings. */
 function commissionReferences(value: string): string[] {
-  const modern = /^(?:[CK]OM\s*)?\(([0-9]{4})\)\s*([0-9]+)(?:\s*(?:final|endg\.))?$/iu.exec(value);
+  const modern =
+    /^(?:[CK]OM\s*)?\((\d{4})\)\s*(\d+)(?:\s*(?:final|endg\.))?$/iu.exec(value) ??
+    /^[CK]OM\s*\/\s*(\d{4})\s*\/\s*(\d+)(?:\s*(?:final|endg\.))?(\/\d+)?$/iu.exec(value) ??
+    /^[CK]OM\s*\((\d{4})\)\s*(\d+)(?:\s*(?:final|endg\.))?(\/\d+)$/iu.exec(value);
   if (!modern) return [value];
-  const [, year, number] = modern;
-  return [`(${year}) ${number} endg.`, `(${year})${number} endg.`];
+  const [, year, number, revision = ''] = modern;
+  return [`(${year}) ${number} endg.${revision}`, `(${year})${number} endg.${revision}`];
+}
+
+function councilReference(value: string) {
+  const printed = /^ST\s+(\d+(?:\/\d+)?\/\d{2})(?:\s+(?:INIT|REV\s+(\d+)))?$/i.exec(value);
+  if (!printed?.[1]) return value;
+  return printed[2] ? `${printed[1]} REV ${printed[2]}` : printed[1];
+}
+
+function questionReference(value: string) {
+  const number = value.replace(/^Frage\s+/i, '').replace(/\.$/, '');
+  return /^(?:[A-Z]\.?)?\d+[A-Z]?(?:\s*[,-]\s*(?:[A-Z]\.?)?\d+[A-Z]?)*$/i.test(number)
+    ? number
+    : value;
+}
+
+function umlaut(pair: string) {
+  return `${pair.charAt(0)}\u0308`.normalize();
+}
+
+/** DIP ORs repeated titles. Keep literal hits and avoid expanding a long title exponentially. */
+function titleSpellings(title: string) {
+  const pairs = /ae|oe|(?<![aeq])ue/gi;
+  const matches = title.matchAll(pairs).take(5).toArray();
+  if (matches.length > 4) return [title, title.replace(pairs, umlaut)];
+  let spellings = [title];
+  // Work backwards so replacing a pair never shifts the next match.
+  for (const { 0: pair, index } of matches.reverse()) {
+    const prefix = title.slice(0, index) + umlaut(pair);
+    spellings = spellings.flatMap((text) => [text, prefix + text.slice(index + pair.length)]);
+  }
+  return spellings;
 }
 
 /** Build deterministic upstream parameters and a fingerprint input including local filters. */
@@ -122,14 +163,22 @@ export function dipQuery(
     if (name === 'name' || name === 'personName') value = normalizeDipPersonName(value);
     binding.append(name, value);
     if (param === null) continue;
-    if (name === 'commissionDocumentNumber') {
-      for (const reference of commissionReferences(value)) params.append(param, reference);
+    if (name === 'questionNumber') value = questionReference(value);
+    if (name === 'councilDocumentNumber') value = councilReference(value);
+    if (name === 'commissionDocumentNumber' || name === 'title') {
+      const variants = name === 'title' ? titleSpellings(value) : commissionReferences(value);
+      for (const variant of variants) params.append(param, variant);
     } else {
       params.append(param, value);
+      if (route === 'drucksache' && name === 'documentNumber') {
+        const expanded = value.replace(/(\d)\(B\)(?=\(|$)/i, '$1 (Beschluss)');
+        if (expanded !== value) params.append(param, expanded);
+      }
     }
+    // Only internal reverse lookups are outside the caller's control.
     if (
-      route === 'aktivitaet' ||
-      (name !== 'paperId' && name !== 'protocolId' && name !== 'proceedingId')
+      name !== 'proceedingId' &&
+      !(route === 'vorgang' && (name === 'paperId' || name === 'protocolId'))
     )
       callerFilters = true;
   }

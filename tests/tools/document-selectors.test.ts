@@ -2,14 +2,21 @@
 
 import { z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
-import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { afterEach, expect, it } from 'vitest';
 import { getDocument } from '@/mcp-server/tools/definitions/get-document.tool.js';
 import { getProceeding } from '@/mcp-server/tools/definitions/get-proceeding.tool.js';
 import { searchDocuments } from '@/mcp-server/tools/definitions/search-documents.tool.js';
 import { documentReference } from '@/mcp-server/tools/document-reference.js';
 import { disposePrintedPages } from '@/services/pdf/read-printed-pages.js';
-import { date, expectJsonParity, page, text, updatedAt, useDip } from '../helpers/dip.js';
+import {
+  date,
+  expectJsonParity,
+  page,
+  runToolContract,
+  text,
+  updatedAt,
+  useDip,
+} from '../helpers/dip.js';
 import { pdfResponse, syntheticPdf } from '../helpers/synthetic-pdf.js';
 
 const fetchDip = useDip();
@@ -27,6 +34,156 @@ const paper = {
   fundstelle: { pdf_url: pdfUrl },
 };
 const input = { kind: 'paper', documentId: paper.id } as const;
+
+it.each([
+  ['protocol', 'BT-PlPr. 8/146', 'BT', '8/146', '08/146'],
+  ['paper', '1/1', 'BT', '1/1', '01/1'],
+  ['paper', 'BT–Drs. 7 / 5951 (neu)', 'BT', '7/5951', '07/5951'],
+  ['paper', '9/2441', 'BT', '9/2441', '09/2441'],
+  ['paper', 'BR-Drs. zu 530 / 94', 'BR', 'zu530/94', 'zu530/94'],
+  ['paper', 'BR-Drs. 222/94 (neu)', 'BR', '222/94(neu)', '222/94(neu)'],
+  ['paper', 'BR-Drs. 367/23 (Beschluss)', 'BR', '367/23(B)', '367/23(B)', '367/23 (Beschluss)'],
+  ['paper', '80/94 (B)', 'BR', '80/94(B)', '80/94 (Beschluss)', '80/94 (Beschluss)'],
+  [
+    'paper',
+    '803/93 (beschluss) (2)',
+    'BR',
+    '803/93(B)(2)',
+    '803/93 (Beschluss)(2)',
+    '803/93 (Beschluss)(2)',
+  ],
+  [
+    'paper',
+    'zu (3) Drucksache 6 / 17 (Beschluss) (2)',
+    'BR',
+    'zu6/17(B)(2)(3)',
+    'zu6/17(B)(2)(3)',
+    'zu6/17 (Beschluss)(2)(3)',
+  ],
+  [
+    'paper',
+    'BR-Drs. ZU (2) 105/26 (b)',
+    'BR',
+    'ZU105/26(b)(2)',
+    'zu105/26(B)(2)',
+    'ZU105/26 (Beschluss)(2)',
+  ],
+  [
+    'paper',
+    'BR-Drs. 623/24 (Beschluss) (neu)',
+    'BR',
+    '623/24(B)(neu)',
+    '623/24(B)(neu)',
+    '623/24 (Beschluss)(neu)',
+  ],
+  ['protocol', 'BT-PlPr. 20/120, S. 14873C', 'BT', '20/120', '20/120'],
+] as const)('resolves %s %s in search and lookup', async (...args) => {
+  const [kind, documentNumber, chamber, normalized, native, alias] = args;
+  const record = {
+    ...paper,
+    dokumentart: kind === 'paper' ? 'Drucksache' : 'Plenarprotokoll',
+    herausgeber: chamber,
+    dokumentnummer: native,
+  };
+  const request = { kind, documentNumber, ...(!/^(BT|BR)/.test(documentNumber) && { chamber }) };
+  fetchDip.mockImplementation(async (url) => {
+    if (url.pathname.endsWith('/vorgang')) return page([], 'empty', 0);
+    if (url.pathname.endsWith(paper.id)) return Response.json({ ...record, text: 'Text' });
+    return page(url.searchParams.get('cursor') === 'end' ? [] : [record], 'end', 1);
+  });
+  const effectiveFilters = { kind, chamber, documentNumber: normalized };
+  const search = await runToolContract(searchDocuments, request);
+  expectJsonParity(search);
+  expect(search.structuredContent).toMatchObject({ items: [{ documentNumber: native }] });
+  expect(search.structuredContent).toHaveProperty('effectiveFilters', effectiveFilters);
+  for (const mode of ['proceedings', 'text'] as const) {
+    if (mode === 'text' && documentNumber.includes(',')) continue;
+    const result = await runToolContract(getDocument, { ...request, mode });
+    expectJsonParity(result);
+    expect(result.structuredContent).toMatchObject({
+      found: true,
+      document: { documentNumber: native },
+    });
+    expect(result.structuredContent).toHaveProperty('effectiveFilters', effectiveFilters);
+  }
+  for (const [url] of fetchDip.mock.calls)
+    if (/\/(drucksache|plenarprotokoll)$/.test(url.pathname))
+      expect(url.searchParams.getAll('f.dokumentnummer')).toEqual(
+        alias ? [normalized, alias] : [normalized],
+      );
+});
+
+it('uses the cited page for text and resumes with the equivalent explicit page', async () => {
+  const pdf = syntheticPdf([['Cover'], ['ABCD']], { labels: { index: 1, firstPrinted: 40 } });
+  fetchDip.mockImplementation(async (url) => {
+    if (new URL(url).hostname === 'dserver.bundestag.de') return pdfResponse(pdf);
+    return page(url.searchParams.get('cursor') === 'end' ? [] : [paper], 'end', 1);
+  });
+  const request = { kind: 'paper', documentNumber: 'BT-Drs. 20 / 6875 (neu), S. 40 B' } as const;
+  const first = await runToolContract(getDocument, { ...request, limitChars: 2 });
+  expectJsonParity(first);
+  expect(first.structuredContent).toMatchObject({
+    textSource: 'pdf',
+    pages: [{ printedPage: 40, text: 'AB' }],
+    nextOffsetChars: 2,
+    effectiveFilters: { documentNumber: '20/6875', startPage: 40, endPage: 40 },
+  });
+  const { textRevision } = getDocument.output.parse(first.structuredContent);
+  const next = await runToolContract(getDocument, {
+    ...request,
+    startPage: 40,
+    offsetChars: 2,
+    textRevision,
+  });
+  expectJsonParity(next);
+  expect(next.structuredContent).toMatchObject({
+    textRevision,
+    pages: [{ printedPage: 40, text: 'CD' }],
+  });
+});
+
+it.each([
+  ['BT-Drs. 20/6875, S. 40', { startPage: 41 }, 'invalid_reference'],
+  ['BT-Drs. 20/6875, S. 40', { endPage: 41 }, 'invalid_selector'],
+  ['BT-Drs. 20/6875, S. 40', { startPage: 40, positionId: '303' }, 'invalid_selector'],
+  ['BT-Drs. 20/6875, S. 0', {}, 'invalid_reference'],
+  ['BT-Drs. 20/6875, S. 9007199254740992', {}, 'invalid_reference'],
+  ['BT-Drs., S. 40', {}, 'invalid_reference'],
+  ['BT-Drs. (neu)', {}, 'invalid_reference'],
+] as const)(
+  'rejects invalid page selections before HTTP (%s %j)',
+  async (documentNumber, options, reason) => {
+    const result = await runToolContract(getDocument, {
+      kind: 'paper',
+      documentNumber,
+      ...options,
+    });
+    expectRecovery(
+      result,
+      reason,
+      reason === 'invalid_selector' ? 'startPage' : 'bundestag_list_reference',
+    );
+    expect(fetchDip).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  ['BR', '08/94', '8/94'],
+  ['BT', '008/94', '08/94'],
+  ['BT', '8/094', '08/94'],
+  ['BR', '530/94', 'zu530/94'],
+  ['BR', '803/93(B)', '803/93 (Beschluss)(2)'],
+  ['BR', 'zu0105/26(B)(2)', 'zu105/26(B)(2)'],
+] as const)('keeps %s %s distinct from %s', async (chamber, documentNumber, other) => {
+  fetchDip
+    .mockResolvedValueOnce(
+      page([{ ...paper, herausgeber: chamber, dokumentnummer: other }], 'one', 1),
+    )
+    .mockResolvedValueOnce(page([], 'one', 1));
+  const result = await runToolContract(getDocument, { kind: 'paper', chamber, documentNumber });
+  expectJsonParity(result);
+  expect(result.structuredContent).toMatchObject({ found: false, guidance: expect.any(String) });
+});
 
 function expectRecovery(
   result: Awaited<ReturnType<typeof runToolContract>>,

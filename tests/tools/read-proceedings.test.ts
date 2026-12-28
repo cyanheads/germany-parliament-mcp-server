@@ -1,15 +1,16 @@
 /** Tests for proceeding detail, chamber selection and chronological step traversal. */
 
-import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { expect, it } from 'vitest';
 import { getDocument } from '@/mcp-server/tools/definitions/get-document.tool.js';
 import { getProceeding } from '@/mcp-server/tools/definitions/get-proceeding.tool.js';
+import { searchDocuments } from '@/mcp-server/tools/definitions/search-documents.tool.js';
 import { searchProceedings } from '@/mcp-server/tools/definitions/search-proceedings.tool.js';
 import {
   continuation,
   date,
   expectJsonParity,
   page,
+  runToolContract,
   text,
   updatedAt,
   useDip,
@@ -63,6 +64,65 @@ const step = {
 function read(input: Parameters<typeof runToolContract<typeof getProceeding>>[1]) {
   return runToolContract(getProceeding, input);
 }
+
+it('preserves the sitting remark on protocol search and lookup only when present', async () => {
+  const remark =
+    'Gemeinsame Sitzung mit dem Deutschen Bundestag; Eidesleistung des Bundespräsidenten';
+  const protocol = {
+    id: '882',
+    titel: 'Sitzung',
+    dokumentnummer: '955',
+    dokumentart: 'Plenarprotokoll',
+    herausgeber: 'BR',
+    datum: date,
+    aktualisiert: updatedAt,
+    sitzungsbemerkung: remark,
+  };
+  fetchDip
+    .mockResolvedValueOnce(
+      page([protocol, { ...protocol, id: '883', sitzungsbemerkung: null }], 'end', 2),
+    )
+    .mockResolvedValueOnce(Response.json(protocol))
+    .mockResolvedValueOnce(page([], 'end', 0));
+  const list = await runToolContract(searchDocuments, { kind: 'protocol', chamber: 'BR' });
+  expectJsonParity(list);
+  expect(list.structuredContent).toHaveProperty('items.0.sittingRemark', remark);
+  expect(list.structuredContent).not.toHaveProperty('items.1.sittingRemark');
+  const result = await runToolContract(getDocument, {
+    kind: 'protocol',
+    documentId: '882',
+    mode: 'proceedings',
+  });
+  expectJsonParity(result);
+  expect(result.structuredContent).toHaveProperty('document.sittingRemark', remark);
+});
+
+it('keeps sparse and non-lead step ministries distinct from missing data', async () => {
+  const ressort = [
+    { titel: 'Inneres', federfuehrend: false },
+    { titel: 'Justiz' },
+    { federfuehrend: true },
+  ];
+  fetchDip.mockResolvedValueOnce(Response.json(proceeding)).mockResolvedValueOnce(
+    page(
+      [
+        { ...step, ressort },
+        { ...step, id: '701', ressort: null },
+      ],
+      'last',
+      2,
+    ),
+  );
+  const result = await read({ proceedingId: '404' });
+  expectJsonParity(result);
+  const { positions } = getProceeding.output.parse(result.structuredContent);
+  expect(positions?.[0]?.ministries).toEqual([
+    { name: 'Inneres', lead: false },
+    { name: 'Justiz' },
+    { lead: true },
+  ]);
+  expect(result.structuredContent).not.toHaveProperty('positions.1.ministries');
+});
 
 it('keeps a buffered native result until its final row is emitted', async () => {
   fetchDip

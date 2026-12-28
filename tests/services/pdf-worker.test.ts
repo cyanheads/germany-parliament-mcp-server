@@ -2,11 +2,17 @@
 
 import { fork } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { afterEach, expect, it, vi } from 'vitest';
 import { getDocument } from '@/mcp-server/tools/definitions/get-document.tool.js';
 import { disposePrintedPages, readPrintedPages } from '@/services/pdf/read-printed-pages.js';
-import { date, expectJsonParity, text, updatedAt, useDip } from '../helpers/dip.js';
+import {
+  date,
+  expectJsonParity,
+  runToolContract,
+  text,
+  updatedAt,
+  useDip,
+} from '../helpers/dip.js';
 import { pdfResponse, syntheticPdf } from '../helpers/synthetic-pdf.js';
 
 vi.mock('node:child_process', () => ({ fork: vi.fn() }));

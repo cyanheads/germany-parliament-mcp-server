@@ -2,6 +2,7 @@
 
 import { Buffer } from 'node:buffer';
 import { type Context, z } from '@cyanheads/mcp-ts-core';
+import { McpError } from '@cyanheads/mcp-ts-core/errors';
 import { getServerConfig, type ServerConfig } from '../../config/server-config.js';
 import {
   createDipClient,
@@ -14,8 +15,10 @@ import {
 } from './dip-client.js';
 import { dipError, limitNotice, maxPageRows } from './dip-contract.js';
 import { dipQuery, normalizeDipId } from './dip-query.js';
+import { personPhrases } from './person-phrases.js';
 
 const deadlineMs = 24_000;
+const scanBudgetMs = 16_000;
 const checkpointTtlMs = 15 * 60_000;
 const maxCheckpoints = 256;
 const maxCheckpointBytes = 24 * 1024 * 1024;
@@ -51,6 +54,7 @@ interface ListResult<T> {
   matchedSoFar: number;
   nextCursor?: string;
   proceedingFound?: boolean;
+  resolvedName?: string;
   returnedCount: number;
   totalCount?: number;
 }
@@ -80,6 +84,7 @@ interface Progress {
   countNotice?: string;
   join?: Join;
   matched: number;
+  resolvedName?: string;
   scan: Scan;
 }
 
@@ -212,6 +217,8 @@ class DipService {
     const notice = limitNotice(options.limit, 'rows');
     const cursor = options.cursor?.trim() || undefined;
     const query = dipQuery(route, filters);
+    const rawName = filters.name ?? filters.personName;
+    const phrases = typeof rawName === 'string' ? personPhrases(rawName, maxPagesPerCall) : [];
     const proceedingId = options.join && normalizeDipId(options.join.proceedingId);
     if (proceedingId !== undefined && !joinRoutes.has(route))
       throw new Error(`Unsupported DIP join route: ${route}`);
@@ -222,6 +229,7 @@ class DipService {
       tool,
       route,
       query.binding,
+      phrases.length,
       options.selector,
       proceedingId,
       owner,
@@ -234,6 +242,45 @@ class DipService {
     const items: T[] = [];
     let pages = 0;
 
+    /**
+     * Resolve against people alone before applying any filters. Keep the original phrase
+     * on a complete miss, and reuse the selected page for a name-only person search.
+     */
+    let firstPage: Awaited<ReturnType<typeof this.client.page>> | undefined;
+    let nameFailure: McpError | undefined;
+    if (phrases.length > 1 && !cursor) {
+      const primary = route === 'person' && query.params.size === 1;
+      const probeSignal = primary
+        ? signal
+        : AbortSignal.any([signal, AbortSignal.timeout(deadlineMs - scanBudgetMs)]);
+      try {
+        for (const phrase of phrases) {
+          const probe = dipQuery('person', { name: phrase });
+          const page = await this.client.page(
+            'person',
+            probe.params,
+            probeSignal,
+            ctx.signal,
+            true,
+          );
+          ctx.signal.throwIfAborted();
+          const found = page.numFound > 0 || page.documents.length > 0;
+          if (primary && (!firstPage || found)) firstPage = page;
+          if (found) {
+            progress.resolvedName = phrase;
+            break;
+          }
+        }
+      } catch (error) {
+        ctx.signal.throwIfAborted();
+        if (primary || signal.aborted || !(error instanceof McpError)) throw error;
+        // An exact hit still answers the question. A miss cannot establish whether a shorter name would match.
+        nameFailure = error;
+      }
+    }
+    const resolvedName = progress.resolvedName ?? phrases[0];
+    if (resolvedName) query.params.set('f.person', resolvedName);
+
     if (joining && cursor === undefined) {
       const proceeding = await this.client.get('vorgang', proceedingId, signal, ctx.signal);
       if (!proceeding)
@@ -244,6 +291,7 @@ class DipService {
           matchedSoFar: 0,
           totalCount: 0,
           proceedingFound: false,
+          ...(resolvedName && { resolvedName }),
         };
     }
 
@@ -268,7 +316,7 @@ class DipService {
     }
 
     const canFetch = () =>
-      pages < maxPagesPerCall && (pages === 0 || performance.now() - started < 16_000);
+      pages < maxPagesPerCall && (pages === 0 || performance.now() - started < scanBudgetMs);
     const load = async (
       scan: Scan,
       endpoint: DipListRoute,
@@ -277,13 +325,10 @@ class DipService {
     ) => {
       const searchParams = new URLSearchParams(params);
       if (scan.cursor !== undefined) searchParams.set('cursor', scan.cursor);
-      const page = await this.client.page(
-        endpoint,
-        searchParams,
-        signal,
-        ctx.signal,
-        callerFilters,
-      );
+      const page =
+        firstPage ??
+        (await this.client.page(endpoint, searchParams, signal, ctx.signal, callerFilters));
+      firstPage = undefined;
       pages++;
       // Each join batch has its own query, but a change affects totals for the entire walk.
       scan.firstCount ??= page.numFound;
@@ -350,6 +395,7 @@ class DipService {
     }
 
     ctx.signal.throwIfAborted();
+    if (nameFailure && !items.length) throw nameFailure;
     const result: ListResult<T> = {
       ...notice,
       items,
@@ -357,6 +403,7 @@ class DipService {
       matchedSoFar: progress.matched,
       ...(!complete && { nextCursor: this.checkpoint(binding, progress) }),
       ...(joining && { proceedingFound: true }),
+      ...(resolvedName && { resolvedName }),
     };
     if (progress.countNotice) return { ...result, countNotice: progress.countNotice };
     const candidates = joining ? undefined : progress.scan.firstCount;

@@ -1,6 +1,5 @@
 /** Tests for document identity, citation, Unicode text and reverse traversal. */
 
-import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { afterEach, expect, it, vi } from 'vitest';
 import { getDocument } from '@/mcp-server/tools/definitions/get-document.tool.js';
 import { documentTextWindow } from '@/mcp-server/tools/document-text-window.js';
@@ -10,6 +9,7 @@ import {
   date,
   expectJsonParity,
   page,
+  runToolContract,
   text,
   updatedAt,
   useDip,
@@ -65,6 +65,31 @@ const position = {
 function read(input: Parameters<typeof runToolContract<typeof getDocument>>[1]) {
   return runToolContract(getDocument, input);
 }
+
+it('reads the step range instead of the page appended to the paper number', async () => {
+  fetchDip
+    .mockResolvedValueOnce(page([paper], 'end', 1))
+    .mockResolvedValueOnce(page([], 'end', 1))
+    .mockResolvedValueOnce(Response.json(position))
+    .mockResolvedValueOnce(
+      pdfResponse(
+        syntheticPdf([['Seven'], ['Eight']], {
+          labels: { index: 0, firstPrinted: 7 },
+        }),
+      ),
+    );
+  const result = await read({
+    kind: 'paper',
+    documentNumber: 'BT-Drs. 21/123, S. 9',
+    positionId: '303',
+  });
+  expectJsonParity(result);
+  expect(result.structuredContent).toMatchObject({
+    printedPageRange: { startPage: 7, endPage: 8 },
+    pages: [{ text: 'Seven' }, { text: 'Eight' }],
+  });
+  expect(result.structuredContent).not.toHaveProperty('effectiveFilters.startPage');
+});
 
 function expectFailure(result: Awaited<ReturnType<typeof read>>, reason: string, recovery: string) {
   expect(result.isError).toBe(true);

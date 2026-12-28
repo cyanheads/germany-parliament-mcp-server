@@ -3,6 +3,9 @@
 import { z } from '@cyanheads/mcp-ts-core';
 import { parseEnvConfig } from '@cyanheads/mcp-ts-core/config';
 
+/** Only the optional text fields that accept blank form values may drop them. */
+export const toolInput = { blankAsUnset: false } as const;
+
 const configSchema = z.object({
   apiKey: z
     .string()

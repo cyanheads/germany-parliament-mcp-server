@@ -14,6 +14,7 @@ import {
   readAnnotations,
   searchContext,
   term,
+  titleFilter,
 } from '../lookup-fields.js';
 
 export const searchProceedings = tool('bundestag_search_proceedings', {
@@ -37,14 +38,16 @@ export const searchProceedings = tool('bundestag_search_proceedings', {
         'German name of the lead federal ministry on a linked printed paper, matched case-insensitively.',
       ),
       consultationStatus: optionalText('German consultation status, such as Verkündet.'),
-      title: optionalText('Word or phrase in the German proceeding title.'),
+      title: titleFilter('proceeding'),
       descriptor: optionalText('German indexing descriptor, such as Klimaschutz.'),
       gestaNumber: optionalField(z.string().min(1).toUpperCase()).describe(
         'GESTA reference, preserving leading zeroes.',
       ),
-      councilDocumentNumber: optionalText('EU Council document reference as printed in DIP.'),
+      councilDocumentNumber: optionalText(
+        'EU Council reference such as 16776/24, ST 16776/24 INIT or 16990/1/09 REV 1.',
+      ),
       commissionDocumentNumber: optionalText(
-        'European Commission document reference, such as COM(2024) 576 final, or an exact DIP reference such as (96) 93 endg.',
+        'European Commission reference such as COM(2024) 576 final, COM/2024/576 or an exact DIP reference such as (96) 93 endg.',
       ),
       promulgationCitation: optionalText('Promulgation reference in the Bundesgesetzblatt.'),
       ...pageInput,
@@ -61,17 +64,15 @@ export const searchProceedings = tool('bundestag_search_proceedings', {
         tool: 'bundestag_search_proceedings',
         route: 'vorgang',
         schema: proceedingSummaryProjection,
-        filters: filters,
+        filters,
         limit,
         cursor,
       },
       ctx,
     );
-    const hint =
-      'Relax the title, date or controlled-value filter. See bundestag_list_reference topics proceedingTypes, subjectAreas, consultationStatuses, and initiators.';
     return {
       ...page,
-      ...searchContext(filters, page, filters.initiator ? `${initiatorHint} ${hint}` : hint),
+      ...searchContext(filters, page),
     };
   },
 });

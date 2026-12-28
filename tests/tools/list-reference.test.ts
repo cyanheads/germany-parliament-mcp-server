@@ -1,11 +1,10 @@
 /** tests/tools/list-reference.test.ts — static reference topics and their rendered records. */
 
 import { JsonRpcErrorCode as Code } from '@cyanheads/mcp-ts-core/errors';
-import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { escapeMarkdownInline } from '@cyanheads/mcp-ts-core/utils';
 import { expect, it } from 'vitest';
 import { listReference } from '@/mcp-server/tools/definitions/list-reference.tool.js';
-import { text, useDip } from '../helpers/dip.js';
+import { runToolContract, text, useDip } from '../helpers/dip.js';
 
 const fetchDip = useDip();
 
@@ -130,10 +129,16 @@ it('provides canonical number examples and reusable attribution', async () => {
       expect.objectContaining({ example: 'BR-Drs. zu702/26' }),
       expect.objectContaining({ example: 'BR-PlPr. 1050' }),
       expect.objectContaining({ example: 'BT-PlPr. 19/219' }),
+      expect.objectContaining({ example: '16776/24' }),
+      expect.objectContaining({ example: 'COM(2024) 576' }),
+      expect.objectContaining({ example: 'BGBl I 2024, 324' }),
     ]),
   });
   expect(text(identifiers)).toContain('zu702/26');
   expect(text(identifiers)).toContain('1050');
+  for (const example of ['16776/24', 'COM(2024) 576', 'BGBl I 2024, 324']) {
+    expect(text(identifiers)).toContain(escapeMarkdownInline(example));
+  }
   const attribution = await runToolContract(listReference, { topic: 'attribution' });
   expect(attribution.structuredContent).toMatchObject({
     source: 'Deutscher Bundestag/Bundesrat – DIP',

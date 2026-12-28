@@ -1,8 +1,14 @@
 /** tests/helpers/dip.ts — DIP HTTP fixtures and MCP response assertions. */
 
 import { z } from '@cyanheads/mcp-ts-core';
+import { runToolContract as runContract } from '@cyanheads/mcp-ts-core/testing';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
+import { toolInput } from '@/config/server-config.js';
 import { disposeDipService, initDipService } from '@/services/dip/dip-service.js';
+
+/** Exercise the same argument repairs as the deployed server. */
+export const runToolContract: typeof runContract = (tool, args, options) =>
+  runContract(tool, args, { ...options, input: toolInput });
 
 export const date = '2025-04-01';
 export const updatedAt = '2025-04-03T05:06:07Z';

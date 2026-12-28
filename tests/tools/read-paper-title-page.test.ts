@@ -1,12 +1,18 @@
 /** Tool contract for unnumbered title pages of parliamentary papers. */
 
 import { z } from '@cyanheads/mcp-ts-core';
-import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { afterEach, expect, it } from 'vitest';
 import { getDocument } from '@/mcp-server/tools/definitions/get-document.tool.js';
 import { disposePrintedPages } from '@/services/pdf/read-printed-pages.js';
 import { btPaperSecondPage, btPaperTitlePage } from '../helpers/bt-paper.js';
-import { date, expectJsonParity, text, updatedAt, useDip } from '../helpers/dip.js';
+import {
+  date,
+  expectJsonParity,
+  runToolContract,
+  text,
+  updatedAt,
+  useDip,
+} from '../helpers/dip.js';
 import { pdfResponse, syntheticPdf } from '../helpers/synthetic-pdf.js';
 
 const fetchDip = useDip();

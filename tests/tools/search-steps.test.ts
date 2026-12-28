@@ -4,11 +4,17 @@
  */
 
 import { JsonRpcErrorCode as Code } from '@cyanheads/mcp-ts-core/errors';
-import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { expect, it } from 'vitest';
 import { searchActivities } from '@/mcp-server/tools/definitions/search-activities.tool.js';
 import { searchSteps } from '@/mcp-server/tools/definitions/search-steps.tool.js';
-import { continuation, expectJsonParity, page, text, useDip } from '../helpers/dip.js';
+import {
+  continuation,
+  expectJsonParity,
+  page,
+  runToolContract,
+  text,
+  useDip,
+} from '../helpers/dip.js';
 
 const fetchDip = useDip();
 const timestamp = { datum: '2023-09-08', aktualisiert: '2023-12-05T09:56:53+01:00' };
@@ -29,38 +35,61 @@ it('keeps missing activity previews and counts independent without fetching step
     { ...speech, id: '33', vorgangsbezug: [link], vorgangsbezug_anzahl: 1 },
     { ...speech, id: '34', vorgangsbezug_anzahl: 0 },
     { ...speech, id: '35' },
+    { ...speech, id: '36', vorgangsbezug: [], vorgangsbezug_anzahl: 2 },
+    { ...speech, id: '37', vorgangsbezug: [link], vorgangsbezug_anzahl: null },
   ];
   fetchDip.mockResolvedValueOnce(page(rows, 'end', rows.length));
   const result = await runToolContract(searchActivities, { positionId: '639200', limit: 40 });
   expectJsonParity(result);
-  const { items } = searchActivities.output.parse(result.structuredContent);
-  expect(items[0]).toMatchObject({
-    linkedProceedingCount: 9,
-    linkedProceedingPreview: [{ id: '303107' }],
-  });
-  expect(items[1]?.linkedProceedingPreview).toBeUndefined();
-  expect(items[2]?.linkedProceedingCount).toBeUndefined();
+  const { items, linkedProceedings } = searchActivities.output.parse(result.structuredContent);
+  const preview = [{ id: '303107', title: 'Antrag', proceedingType: 'Antrag' }];
+  expect(linkedProceedings).toEqual([
+    { activityIds: ['1652203'], preview, count: 9, allStepsVia: '1652203' },
+    { activityIds: ['32', '37'], preview },
+    { activityIds: ['33'], preview, count: 1 },
+  ]);
+  expect(linkedProceedings[1]).not.toHaveProperty('count');
+  for (const item of items) {
+    expect(item).not.toHaveProperty('linkedProceedingCount');
+    expect(item).not.toHaveProperty('linkedProceedingPreview');
+  }
   expect(fetchDip).toHaveBeenCalledTimes(1);
-  expect(result.structuredContent).toMatchObject({
-    linkedProceedingNotice:
-      'Incomplete proceeding previews for activity IDs 1652203, 31. Pass each ID separately as activityId to bundestag_search_steps.',
-  });
+  expect(result.structuredContent).not.toHaveProperty('linkedProceedingNotice');
 });
 
-it('limits the notice to confirmed omissions on the current page', async () => {
+it('groups identical ordered protocol previews on this page only', async () => {
+  const other = { ...link, id: '301536' };
+  const row = { ...speech, vorgangsbezug: [link, other], vorgangsbezug_anzahl: 9 };
   fetchDip.mockResolvedValueOnce(
     page(
       [
-        { ...speech, vorgangsbezug: [link], vorgangsbezug_anzahl: 1 },
-        { ...speech, id: '32' },
+        row,
+        { ...row, id: '32', vorgangsbezug: [other, link] },
+        { ...row, id: '33', vorgangsbezug: [{ ...link, vorgangsposition: 'Rede' }, other] },
+        { ...row, id: '34' },
+        { ...row, id: '35' },
       ],
       'end',
-      2,
+      5,
     ),
   );
-  const result = await runToolContract(searchActivities, { positionId: '639200' });
+  const input = { documentKind: 'protocol', documentId: '5590', limit: 4 } as const;
+  const result = await runToolContract(searchActivities, input);
   expectJsonParity(result);
-  expect(result.structuredContent).not.toHaveProperty('linkedProceedingNotice');
+  expect(result.structuredContent).toMatchObject({
+    linkedProceedings: [
+      { activityIds: ['1652203', '34'], allStepsVia: '1652203' },
+      { activityIds: ['32'], allStepsVia: '32' },
+      { activityIds: ['33'], allStepsVia: '33' },
+    ],
+  });
+  const last = await runToolContract(searchActivities, { ...input, cursor: continuation(result) });
+  expectJsonParity(last);
+  expect(last.structuredContent).toMatchObject({
+    linkedProceedings: [{ activityIds: ['35'], allStepsVia: '35' }],
+  });
+  expect(last.structuredContent).not.toHaveProperty('nextCursor');
+  expect(fetchDip).toHaveBeenCalledTimes(1);
 });
 
 const step = {
@@ -130,6 +159,88 @@ it('pages all steps by activity, including links outside the preview', async () 
   expect(url?.searchParams.toString()).toBe('f.aktivitaet=1652203');
 });
 
+it('combines step filters, binds the public selectors and retains sparse ministries', async () => {
+  const input = {
+    documentKind: 'paper',
+    documentId: '00258201',
+    chamber: 'Bundesrat',
+    term: 20,
+    dateFrom: '2021-01-01',
+    dateTo: '2022-01-01',
+    updatedFrom: '2022-01-01T00:00:00Z',
+    updatedTo: '2022-01-01T00:00:00Z',
+    title: 'Fluessiggas',
+    documentType: 'Gesetzentwurf',
+    proceedingType: 'Gesetzgebung',
+    originator: 'Bundesregierung',
+    leadMinistry: 'Bundesministerium der Finanzen',
+    limit: 1,
+  } as const;
+  const row = {
+    ...step,
+    id: '602961',
+    vorgang_id: '282595',
+    zuordnung: 'BR',
+    ressort: [{ titel: 'Finanzen', federfuehrend: true }],
+  };
+  fetchDip.mockResolvedValueOnce(page([row, { ...row, id: '602962' }], 'end', 2));
+  const first = await runToolContract(searchSteps, input);
+  expectJsonParity(first);
+  const { limit, ...filters } = input;
+  expect(first.structuredContent).toMatchObject({
+    effectiveFilters: { ...filters, documentId: '258201', chamber: 'BR' },
+    items: [{ ministries: [{ name: 'Finanzen', lead: true }] }],
+  });
+  const params = fetchDip.mock.calls[0]?.[0].searchParams;
+  expect(Object.fromEntries(params ?? [])).toEqual({
+    'f.drucksache': '258201',
+    'f.zuordnung': 'BR',
+    'f.wahlperiode': '20',
+    'f.datum.start': input.dateFrom,
+    'f.datum.end': input.dateTo,
+    'f.aktualisiert.start': input.updatedFrom,
+    'f.aktualisiert.end': input.updatedTo,
+    'f.titel': 'Flüssiggas',
+    'f.drucksachetyp': input.documentType,
+    'f.vorgangstyp': input.proceedingType,
+    'f.urheber': input.originator,
+    'f.ressort_fdf': input.leadMinistry,
+  });
+  expect(params?.getAll('f.titel')).toEqual(['Fluessiggas', 'Flüssiggas']);
+  const cursor = continuation(first);
+  for (const change of [
+    { documentKind: 'protocol' as const },
+    { title: 'Flüssiggas' },
+    { dateFrom: undefined },
+  ]) {
+    const wrong = await runToolContract(searchSteps, { ...input, ...change, cursor });
+    expect(wrong.structuredContent).toMatchObject({
+      error: { data: { reason: 'invalid_cursor' } },
+    });
+  }
+  const next = await runToolContract(searchSteps, { ...input, cursor });
+  expectJsonParity(next);
+  expect(next.structuredContent).toMatchObject({ items: [{ id: '602962' }], matchedSoFar: 2 });
+  expect(fetchDip).toHaveBeenCalledTimes(1);
+});
+
+it('intersects protocol and activity IDs and identifies a rejected document filter', async () => {
+  fetchDip
+    .mockResolvedValueOnce(page([], 'end', 0))
+    .mockResolvedValueOnce(new Response(null, { status: 400 }));
+  const input = { documentKind: 'protocol', documentId: '05590' } as const;
+  const empty = await runToolContract(searchSteps, { ...input, activityId: '123' });
+  expectJsonParity(empty);
+  expect(fetchDip.mock.calls[0]?.[0].searchParams.toString()).toBe(
+    'f.aktivitaet=123&f.plenarprotokoll=5590',
+  );
+  const rejected = await runToolContract(searchSteps, input);
+  expect(rejected.structuredContent).toMatchObject({
+    error: { code: Code.InvalidParams, data: { reason: 'dip_rejected_request' } },
+  });
+  expect(text(rejected)).toContain('DIP rejected');
+});
+
 it('returns guidance for an unknown activity', async () => {
   fetchDip.mockResolvedValueOnce(page([], 'empty', 0));
   const result = await runToolContract(searchSteps, { activityId: '999999999' });
@@ -169,6 +280,23 @@ it('caps a step page and resumes on the next DIP page', async () => {
 
 // Exercise the framework's input validation with arguments outside the advertised schema.
 const rawSteps: Parameters<typeof runToolContract>[0] = searchSteps;
+
+it.each([
+  { limit: 4 },
+  { cursor: 'more' },
+  { title: '  ' },
+  { documentKind: 'paper' },
+  { documentId: '1' },
+  { documentKind: 'paper', documentId: '0' },
+  { term: 20, descriptor: 'Test' },
+  { dateFrom: '2020-03-02', dateTo: '2020-03-01' },
+  { updatedFrom: '2021-01-01T00:00:00Z', updatedTo: '2021-01-01T00:00:00+01:00' },
+])('rejects incomplete step selectors before I/O %j', async (input) => {
+  const result = await runToolContract(rawSteps, input);
+  expect(result.structuredContent).toMatchObject({ error: { code: Code.InvalidParams } });
+  expect(text(result)).toContain('bundestag_search_steps');
+  expect(fetchDip).not.toHaveBeenCalled();
+});
 
 it('accepts a losslessly repaired positive integer and advertises a string ID', async () => {
   expect(searchSteps.input.safeParse({ activityId: 1 }).success).toBe(false);

@@ -1,5 +1,6 @@
 /** @fileoverview Shared arguments and result fields for parliamentary record lookups. */
 import { z } from '@cyanheads/mcp-ts-core';
+import { documentKindSchema } from '@/dip-records/citation.js';
 import {
   DIP_ATTRIBUTION,
   DIP_ERRORS,
@@ -7,6 +8,7 @@ import {
   maxPageRows,
 } from '@/services/dip/dip-contract.js';
 import { normalizeDipPersonName } from '@/services/dip/dip-query.js';
+import { emptySearchGuidance } from './empty-search-guidance.js';
 
 function blankAsUnset(value: unknown) {
   if (typeof value !== 'string') return value;
@@ -21,9 +23,17 @@ export function optionalField<T extends z.ZodType<string, string>>(schema: T) {
 export const optionalText = (description: string) =>
   optionalField(z.string().min(1)).describe(description);
 
+/** Only DIP title searches combine repeated spellings as alternatives. */
+export const titleFilter = (record: 'printed paper' | 'proceeding' | 'step') =>
+  optionalText(
+    `Word or phrase in a German ${record} title. Also searches umlaut variants of ae, oe and ue.`,
+  );
+
 export const personName = optionalField(
-  z.string().min(1).transform(normalizeDipPersonName).pipe(z.string().min(1)),
-).describe('Surname or surname-first full name, such as Schmidt, Anna.');
+  z.string().refine((value) => normalizeDipPersonName(value).length > 0),
+).describe(
+  'Surname or surname-first full name, such as Schmidt, Anna. A comma marks the end of the surname. If the complete phrase has no person match, leading titles and particles may be omitted. See effectiveFilters for the phrase searched.',
+);
 
 const dipIdDigits = '0*[1-9]\\d*';
 
@@ -32,6 +42,37 @@ export const dipId = z
   .trim()
   .regex(new RegExp(`^${dipIdDigits}$`), 'Use a positive decimal DIP record ID.')
   .transform((value) => value.replace(/^0+/, ''));
+
+/** Documents have distinct ID spaces for protocols and papers. */
+export const documentSelector = {
+  documentKind: optionalField(documentKindSchema).describe(
+    'Kind of the document selected by documentId.',
+  ),
+  documentId: optionalField(dipId).describe(
+    'DIP document ID from bundestag_search_documents. Supply documentKind with it.',
+  ),
+};
+
+type DocumentSelector = z.infer<z.ZodObject<typeof documentSelector>>;
+
+/** Reject half a citation before a request can widen to the whole collection. */
+export function checkDocumentPair(input: DocumentSelector, ctx: z.RefinementCtx) {
+  if (Boolean(input.documentKind) !== Boolean(input.documentId))
+    ctx.addIssue({ code: 'custom', message: 'Supply documentKind and documentId together.' });
+}
+
+/** Map the validated public selector to the DIP query and checkpoint keys. */
+export function documentFilters<T extends DocumentSelector>({
+  documentKind,
+  documentId,
+  ...filters
+}: T) {
+  return {
+    ...filters,
+    ...(documentKind === 'paper' && { paperId: documentId }),
+    ...(documentKind === 'protocol' && { protocolId: documentId }),
+  };
+}
 
 /** Advertise the identifier shape while leaving typed reference errors to the handler. */
 export const dipIdReference = z.string().meta({ pattern: `^\\s*${dipIdDigits}\\s*$` });
@@ -165,7 +206,7 @@ export const joinedResultShape = {
 export function searchContext(
   filters: Record<string, string | number | undefined>,
   page: { returnedCount: number; matchedSoFar: number; nextCursor?: string | undefined },
-  emptyHint: string,
+  supplied = filters,
 ) {
   const effectiveFilters: Record<string, string | number> = {};
   for (const [key, value] of Object.entries(filters))
@@ -174,7 +215,7 @@ export function searchContext(
     page.returnedCount === 0 && page.nextCursor
       ? 'Continue with nextCursor to inspect further candidates.'
       : page.matchedSoFar === 0 && !page.nextCursor
-        ? emptyHint
+        ? emptySearchGuidance(supplied)
         : undefined;
   return {
     ...DIP_ATTRIBUTION,

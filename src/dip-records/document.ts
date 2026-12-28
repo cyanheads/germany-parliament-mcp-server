@@ -16,6 +16,8 @@ import {
 import {
   identitySchema,
   linkedProceedingSchema,
+  ministriesProjection,
+  ministriesSchema,
   originatorSchema,
   projectLinkedProceeding,
   projectOriginator,
@@ -34,17 +36,11 @@ export const documentSchema = identitySchema
     updatedAt: z.string().describe('DIP record update timestamp.'),
     term: z.number().int().optional().describe('Bundestag electoral term.'),
     originators: z.array(originatorSchema).optional().describe('Corporate originators.'),
-    ministries: z
-      .array(
-        z
-          .object({
-            name: z.string().optional().describe('German ministry name.'),
-            lead: z.boolean().optional().describe('Whether DIP identifies the ministry as a lead.'),
-          })
-          .describe('Ministry associated with the paper.'),
-      )
+    ministries: ministriesSchema.describe('Ministries associated with the paper.'),
+    sittingRemark: z
+      .string()
       .optional()
-      .describe('Ministries associated with the paper.'),
+      .describe('DIP’s note on the sitting, such as a special or joint session.'),
     authorPreview: z
       .array(
         z
@@ -104,9 +100,8 @@ const rawDocumentSchema = rawIdentitySchema.extend({
   wahlperiode: z.number().int().nullish(),
   urheber: z.array(rawOriginatorSchema).nullish(),
   fundstelle: rawCitationSchema.extend({ anlagen: z.string().nullish() }).nullish(),
-  ressort: z
-    .array(z.object({ titel: z.string().nullish(), federfuehrend: z.boolean().nullish() }))
-    .nullish(),
+  ressort: ministriesProjection,
+  sitzungsbemerkung: z.string().nullish(),
   autoren_anzeige: z
     .array(
       z.object({
@@ -136,10 +131,9 @@ function projectDocument(raw: z.infer<typeof rawDocumentSchema>): z.infer<typeof
     updatedAt: raw.aktualisiert,
     term: raw.wahlperiode ?? undefined,
     originators: raw.urheber?.map(projectOriginator),
-    ministries: raw.ressort?.map((entry) => ({
-      name: entry.titel ?? undefined,
-      lead: entry.federfuehrend ?? undefined,
-    })),
+    ...(raw.ressort && { ministries: raw.ressort }),
+    ...(kind === 'protocol' &&
+      raw.sitzungsbemerkung != null && { sittingRemark: raw.sitzungsbemerkung }),
     authorPreview: raw.autoren_anzeige?.map((entry) => ({
       personId: entry.id ?? undefined,
       title: entry.titel ?? entry.title ?? undefined,

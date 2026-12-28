@@ -13,6 +13,8 @@ import {
 import {
   identitySchema,
   linkedProceedingSchema,
+  ministriesProjection,
+  ministriesSchema,
   originatorSchema,
   projectLinkedProceeding,
   projectOriginator,
@@ -41,6 +43,7 @@ export const positionSchema = identitySchema
         'Total activities attached to the step, as reported by DIP. Pass the step id as positionId to bundestag_search_activities.',
       ),
     originators: z.array(originatorSchema).optional().describe('Corporate originators.'),
+    ministries: ministriesSchema.describe('Ministries associated with this step.'),
     jointlyDebated: z
       .array(
         linkedProceedingSchema
@@ -72,7 +75,12 @@ export const positionSchema = identitySchema
           .object({
             outcome: z.string().optional().describe('DIP decision wording.'),
             page: z.string().optional().describe('Source printed page reference.'),
-            votingMethod: z.string().optional().describe('Source voting method.'),
+            votingMethod: z
+              .string()
+              .optional()
+              .describe(
+                'For Namentliche Abstimmung, search the cited protocol for “Endgültiges Ergebnis” with bundestag_get_document. Follow nextMatchOffset with the same find and textRevision until totals match voteNote. If no list matches, check the PDF.',
+              ),
             voteNote: z.string().optional().describe('Source voting result note.'),
             basis: z.string().optional().describe('Source basis for the decision.'),
             documentNumber: z
@@ -103,6 +111,7 @@ const rawPositionSchema = rawIdentitySchema.extend({
   nachtrag: z.boolean().nullish(),
   aktivitaet_anzahl: z.number().int().nonnegative().nullish(),
   urheber: z.array(rawOriginatorSchema).nullish(),
+  ressort: ministriesProjection,
   mitberaten: z.array(rawLinkedProceedingSchema.extend({ vorgangsposition: z.string() })).nullish(),
   ueberweisung: z
     .array(
@@ -147,6 +156,7 @@ function projectPosition(raw: z.infer<typeof rawPositionSchema>): z.infer<typeof
     supplement: raw.nachtrag ?? undefined,
     activityCount: raw.aktivitaet_anzahl ?? undefined,
     originators: raw.urheber?.map(projectOriginator),
+    ...(raw.ressort && { ministries: raw.ressort }),
     jointlyDebated: raw.mitberaten?.map((entry) => ({
       ...projectLinkedProceeding(entry),
       positionName: entry.vorgangsposition,

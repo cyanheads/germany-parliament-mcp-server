@@ -12,6 +12,34 @@ export const identitySchema = z.object({
 
 export const rawIdentitySchema = z.object({ id: z.string(), titel: z.string() });
 
+/** DIP reports the lead flag independently of the ministry name. */
+export const ministriesSchema = z
+  .array(
+    z
+      .object({
+        name: z.string().optional().describe('German ministry name.'),
+        lead: z.boolean().optional().describe('Whether DIP identifies the ministry as a lead.'),
+      })
+      .describe('Ministry associated with this record.'),
+  )
+  .optional();
+
+/** A missing list is distinct from an explicitly empty one. */
+export const ministriesProjection = z
+  .array(
+    z.object({
+      titel: z.string().nullish(),
+      federfuehrend: z.boolean().nullish(),
+    }),
+  )
+  .nullish()
+  .transform((entries) =>
+    entries?.map((entry) => ({
+      name: entry.titel ?? undefined,
+      lead: entry.federfuehrend ?? undefined,
+    })),
+  );
+
 export const originatorSchema = z
   .object({
     name: z.string().optional().describe('Corporate originator name in DIP.'),

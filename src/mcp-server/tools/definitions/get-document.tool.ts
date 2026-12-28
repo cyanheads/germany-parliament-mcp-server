@@ -4,6 +4,7 @@
  */
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
+import { activityProjection } from '@/dip-records/activity.js';
 import { citationSchema, documentKindSchema } from '@/dip-records/citation.js';
 import {
   documentProjection,
@@ -23,7 +24,8 @@ import {
 import { normalizeDipId } from '@/services/dip/dip-query.js';
 import { getDipService } from '@/services/dip/dip-service.js';
 import { readPrintedPages } from '@/services/pdf/read-printed-pages.js';
-import { documentReference } from '../document-reference.js';
+import { readSpeech } from '@/services/xml/read-speech.js';
+import { documentNumberKey, documentReference } from '../document-reference.js';
 import {
   documentTextWindow,
   printedPageRangeSchema,
@@ -44,6 +46,10 @@ const name = 'bundestag_get_document';
 const printedPageInput = z.number().int().positive().optional();
 
 const unavailableGuidance = {
+  speech_unmapped:
+    'No unique speech could be confirmed in the Bundestag protocol XML. Omit activityId and use activityPage from bundestag_search_activities as startPage if present. Otherwise check the official PDF.',
+  xml_unavailable:
+    'Retry the XML read, or omit activityId and use activityPage from bundestag_search_activities as startPage to read the printed page.',
   dip_text_unavailable:
     'Open the official PDF or find the document by designation on the DIP portal.',
   missing_printed_page_range:
@@ -87,7 +93,7 @@ function citedPageRange(citation: z.infer<typeof citationSchema>) {
 export const getDocument = tool(name, {
   title: 'Get a German Parliamentary Document',
   description:
-    'Read a printed paper or plenary protocol by DIP ID or by published number and chamber. Read printed pages with positionId from bundestag_get_proceeding or bundestag_search_steps, or supply startPage and optional endPage. Use activityPage from bundestag_search_activities as startPage to read the page where an activity starts. Page selected text by Unicode offset, start a chunk at a phrase with find, or list linked proceedings, optionally by questionNumber for a paper.',
+    'Read a paper or protocol by DIP ID or published number and chamber. Select a Bundestag speech with activityId from bundestag_search_activities. To read printed pages, use positionId from bundestag_get_proceeding or bundestag_search_steps, or supply startPage and optional endPage. Use an activity’s activityPage as startPage to read its opening page. Page text by Unicode offset, locate a phrase with find, or list linked proceedings, optionally by questionNumber for a paper. For a sitting’s decisions use bundestag_search_steps with documentKind and documentId.',
   annotations: readAnnotations,
   input: z.strictObject({
     kind: documentKindSchema,
@@ -95,7 +101,7 @@ export const getDocument = tool(name, {
       'Positive decimal DIP ID from bundestag_search_documents or a step citation. Omit documentNumber and term when using an ID.',
     ),
     documentNumber: optionalText(
-      'Published number with source prefixes and suffixes. Accepts Drucksache, Drs., Plenarprotokoll and PlPr. Supply chamber or qualify the designation with BT or BR followed by a hyphen, dash variant or space. Spaces before parenthesized paper suffixes are optional.',
+      'Published number with chamber, or Drucksache, Drs., Plenarprotokoll or PlPr. qualified by BT or BR and a dash or space. Accepts BT terms 1–9 with or without zero padding, spaces around numeric slashes, zu supplements, (B) or (Beschluss), and BT paper (neu). A trailing “, S. 14873C” sets startPage for direct text reads. An explicit startPage must agree.',
     ),
     chamber,
     term,
@@ -106,13 +112,16 @@ export const getDocument = tool(name, {
         'Use text to read document text by Unicode offset, or proceedings to page every linked proceeding unless filtered by questionNumber.',
       ),
     questionNumber: optionalText(
-      'Paper proceedings mode only. Supply one DIP question number such as 53, A.16 or “96, 97”. Only the linked proceedings are filtered. Document metadata covers the whole paper.',
+      'Paper proceedings mode only. Supply a question number such as 53, Frage 53., A.16, 51-53 or “96, 97”. Only the linked proceedings are filtered. Document metadata covers the whole paper.',
+    ),
+    activityId: optionalDipIdReference.describe(
+      'Protocol text only. Use an ID from bundestag_search_activities to read one indexed Bundestag XML speech, including interjections and the chair’s remarks. Omit positionId, startPage and endPage. An appended citation page is ignored.',
     ),
     positionId: optionalDipIdReference.describe(
-      'Text mode only. Read the printed range cited by this DIP step. Omit startPage and endPage.',
+      'Text mode only. Read the printed range cited by this DIP step. Omit activityId, startPage and endPage.',
     ),
     startPage: printedPageInput.describe(
-      'Text mode only. First printed page, inclusive. Use a known printed page or an activityPage from bundestag_search_activities. Omit positionId.',
+      'Text mode only. First printed page, inclusive. Use a known printed page or an activityPage from bundestag_search_activities. Omit activityId and positionId.',
     ),
     endPage: printedPageInput.describe(
       'Text mode only. Last printed page, inclusive. Defaults to startPage.',
@@ -128,7 +137,7 @@ export const getDocument = tool(name, {
       .transform((value) => (value.trim() ? value : undefined))
       .optional()
       .describe(
-        'Text mode only. Find a phrase at or after offsetChars in the selected DIP text or printed pages. Ignore case and treat whitespace runs, dash variants (- – — ‑ −) and straight or curly quotes of the same kind as equivalent. Leading and trailing spaces require whitespace. Blank phrases are ignored.',
+        'Text mode only. Find a phrase at or after offsetChars in the selected DIP text, XML speech or printed pages. Ignore case and treat whitespace runs, dash variants (- – — ‑ −) and straight or curly quotes of the same kind as equivalent. Leading and trailing spaces require whitespace. Blank phrases are ignored.',
       ),
     limitChars: z
       .number()
@@ -166,6 +175,7 @@ export const getDocument = tool(name, {
           .int()
           .optional()
           .describe('Bundestag electoral term supplied for number lookup.'),
+        activityId: z.string().optional().describe('Normalized DIP activity ID for an XML speech.'),
         positionId: z.string().optional().describe('Normalized DIP step ID for printed pages.'),
         questionNumber: z
           .string()
@@ -191,9 +201,11 @@ export const getDocument = tool(name, {
       .optional()
       .describe('Whether the selected source supplies readable text.'),
     textSource: z
-      .enum(['dip', 'pdf'])
+      .enum(['dip', 'pdf', 'xml'])
       .optional()
-      .describe('DIP whole-document text or printed-page extraction from the official PDF.'),
+      .describe(
+        'DIP whole-document text, printed pages from the official PDF or a speech from the official Bundestag XML.',
+      ),
     textUnavailableReason: z
       .enum(Object.keys(unavailableGuidance) as (keyof typeof unavailableGuidance)[])
       .optional()
@@ -214,7 +226,9 @@ export const getDocument = tool(name, {
     text: z
       .string()
       .optional()
-      .describe('Requested verbatim DIP text, including its original whitespace.'),
+      .describe(
+        'Verbatim DIP text with original whitespace, or XML speech text with printed speaker labels and line breaks between paragraphs.',
+      ),
     textRevision: z
       .string()
       .optional()
@@ -269,12 +283,14 @@ export const getDocument = tool(name, {
     DIP_ERRORS.invalid_selector,
     DIP_ERRORS.ambiguous_document,
     DIP_ERRORS.document_lookup_incomplete,
+    DIP_ERRORS.activity_document_mismatch,
     DIP_ERRORS.position_document_mismatch,
     DIP_ERRORS.text_changed,
     DIP_ERRORS.invalid_offset,
     ...listErrors,
   ],
   async handler(input, ctx) {
+    const startedAt = performance.now();
     const {
       kind,
       mode,
@@ -296,6 +312,14 @@ export const getDocument = tool(name, {
         },
       });
     const hasPrintedRange = startPage !== undefined || endPage !== undefined;
+    if (
+      input.activityId !== undefined &&
+      (kind !== 'protocol' || mode !== 'text' || input.positionId !== undefined || hasPrintedRange)
+    )
+      throw ctx.fail(
+        'invalid_selector',
+        'Use activityId only for protocol text, without positionId, startPage or endPage.',
+      );
     const hasTextOptions =
       hasPrintedRange ||
       [input.positionId, offsetChars, find, limitChars, textRevision].some(
@@ -332,18 +356,17 @@ export const getDocument = tool(name, {
           },
         },
       );
-    const directPageRange =
-      startPage === undefined ? undefined : { startPage, endPage: endPage ?? startPage };
-
     const documentId =
       input.documentId === undefined ? undefined : normalizeDipId(input.documentId);
+    const activityId =
+      input.activityId === undefined ? undefined : normalizeDipId(input.activityId);
     const positionId =
       input.positionId === undefined ? undefined : normalizeDipId(input.positionId);
-    const { chamber: expectedPublisher, documentNumber } = documentReference(
-      kind,
-      input.chamber,
-      input.documentNumber,
-    );
+    const {
+      chamber: expectedPublisher,
+      documentNumber,
+      citedPage,
+    } = documentReference(kind, input.chamber, input.documentNumber);
     if (
       documentId
         ? input.documentNumber !== undefined || term !== undefined
@@ -354,12 +377,22 @@ export const getDocument = tool(name, {
         'Provide a document ID, or a document number and chamber. Term is for number lookup only.',
       );
 
+    if (startPage !== undefined && citedPage !== undefined && startPage !== citedPage)
+      throw ctx.fail(
+        'invalid_reference',
+        'The cited page differs from startPage. Remove the page from documentNumber or use the same startPage.',
+      );
+    const firstPage =
+      mode === 'text' && !positionId && !activityId ? (startPage ?? citedPage) : undefined;
+    const directPageRange =
+      firstPage === undefined ? undefined : { startPage: firstPage, endPage: endPage ?? firstPage };
     const effectiveFilters = {
       kind,
       ...(documentId && { documentId }),
       ...(documentNumber && { documentNumber }),
       ...(expectedPublisher && { chamber: expectedPublisher }),
       ...(term !== undefined && { term }),
+      ...(activityId && { activityId }),
       ...(positionId && { positionId }),
       ...(questionNumber && { questionNumber }),
       ...directPageRange,
@@ -368,9 +401,11 @@ export const getDocument = tool(name, {
       ...DIP_ATTRIBUTION,
       processing:
         mode === 'text'
-          ? positionId || directPageRange
-            ? 'DIP metadata presented with English field labels. Printed-page text is extracted from the official PDF and excerpted by Unicode code point offset.'
-            : 'DIP metadata presented with English field labels. Whole-document text is excerpted verbatim by Unicode code point offset.'
+          ? activityId
+            ? 'DIP metadata presented with English field labels. Speech text from the official Bundestag XML includes printed labels and interventions, with paragraphs separated by line breaks and offsets in Unicode code points.'
+            : positionId || directPageRange
+              ? 'DIP metadata presented with English field labels. Printed-page text is extracted from the official PDF and excerpted by Unicode code point offset.'
+              : 'DIP metadata presented with English field labels. Whole-document text is excerpted verbatim by Unicode code point offset.'
           : 'DIP document and reverse-linked proceeding metadata presented with English field labels.',
       effectiveFilters,
       mode,
@@ -402,16 +437,16 @@ export const getDocument = tool(name, {
         );
       }
     } else {
-      const foldedNumber = documentNumber?.toLocaleLowerCase('de');
+      const foldedNumber = documentNumberKey(kind, expectedPublisher, documentNumber);
       const matches = await service.findDistinctMatches(
         {
           route,
           schema: documentProjection,
           filters: { documentNumber, chamber: expectedPublisher, term },
           match: (row) =>
-            row.documentNumber.toLocaleLowerCase('de') === foldedNumber &&
             row.publisher === expectedPublisher &&
             row.kind === kind &&
+            documentNumberKey(kind, expectedPublisher, row.documentNumber) === foldedNumber &&
             (term === undefined || row.term === term),
         },
         ctx,
@@ -486,7 +521,11 @@ export const getDocument = tool(name, {
       positionCitation = citation;
     }
     const isPrinted = positionCitation !== undefined || directPageRange !== undefined;
-    const textSource = isPrinted ? ('pdf' as const) : ('dip' as const);
+    const textSource = activityId
+      ? ('xml' as const)
+      : isPrinted
+        ? ('pdf' as const)
+        : ('dip' as const);
     const printedPageRange = positionCitation ? citedPageRange(positionCitation) : directPageRange;
     const cited = {
       ...result,
@@ -505,7 +544,41 @@ export const getDocument = tool(name, {
     }
 
     let source: Parameters<typeof documentTextWindow>[0];
-    if (isPrinted) {
+    if (activityId) {
+      const activity = await service.get('aktivitaet', activityId, activityProjection, ctx);
+      const citation = activity?.documentCitation;
+      if (
+        !activity ||
+        !citation ||
+        citation.documentId !== document.id ||
+        citation.kind !== kind ||
+        citation.publisher !== document.publisher ||
+        (citation.documentNumber !== undefined &&
+          citation.documentNumber !== document.documentNumber)
+      )
+        throw ctx.fail('activity_document_mismatch', undefined, {
+          activityId,
+          documentId: document.id,
+        });
+      const { activityPage, activityQuadrant } = citation;
+      const { xmlUrl } = document.citation;
+      if (document.publisher !== 'BT' || !xmlUrl || !activityPage || !activityQuadrant)
+        return unavailable('speech_unmapped');
+      // Two DIP lookups may each consume 24 s. Leave room for the text window and serialization.
+      const speech = await readSpeech(
+        xmlUrl,
+        {
+          title: activity.title,
+          activityPage,
+          activityQuadrant,
+          documentNumber: document.documentNumber,
+        },
+        ctx.signal,
+        55_000 - (performance.now() - startedAt),
+      );
+      if (speech.status === 'unavailable') return unavailable(speech.reason);
+      source = { text: speech.text, textSource: 'xml' };
+    } else if (isPrinted) {
       if (!printedPageRange) return unavailable('missing_printed_page_range');
       const pdfUrl = positionCitation?.pdfUrl ?? document.citation.pdfUrl;
       if (!pdfUrl) return unavailable('missing_pdf_url');

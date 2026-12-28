@@ -18,6 +18,7 @@ import {
   readAnnotations,
   searchContext,
   term,
+  titleFilter,
 } from '../lookup-fields.js';
 
 export const searchDocuments = tool('bundestag_search_documents', {
@@ -34,13 +35,13 @@ export const searchDocuments = tool('bundestag_search_documents', {
       term,
       chamber,
       documentNumber: optionalText(
-        'Published number with source prefixes and suffixes. Accepts Drucksache, Drs., Plenarprotokoll and PlPr., optionally qualified by BT or BR followed by a hyphen, dash variant or space. Spaces before parenthesized paper suffixes are optional. Search with or without chamber.',
+        'Published number or Drucksache, Drs., Plenarprotokoll or PlPr. citation, optionally qualified by BT or BR and a dash or space. Accepts spaces around numeric slashes, zu supplements and paper suffixes such as (B) or (Beschluss). A BT paper’s final (neu) and a trailing page such as “, S. 14873C” are ignored.',
       ),
       proceedingId: optionalField(dipId).describe(
         'Only documents cited by positions of this proceeding.',
       ),
       documentType: optionalText('German printed paper type, such as Kleine Anfrage.'),
-      title: optionalText('Word or phrase in a printed paper title.'),
+      title: titleFilter('printed paper'),
       originator: optionalText('Body credited on a printed paper.'),
       leadMinistry: optionalText('German name of the lead federal ministry on a printed paper.'),
       ...pageInput,
@@ -63,10 +64,12 @@ export const searchDocuments = tool('bundestag_search_documents', {
   }),
   errors: [{ ...DIP_ERRORS.invalid_reference, thrownBy: 'service' }, ...listErrors],
   async handler({ limit, cursor, ...input }, ctx) {
-    const filters = {
-      ...input,
-      ...documentReference(input.kind, input.chamber, input.documentNumber),
-    };
+    const { chamber, documentNumber } = documentReference(
+      input.kind,
+      input.chamber,
+      input.documentNumber,
+    );
+    const filters = { ...input, chamber, documentNumber };
     const { kind, proceedingId, ...native } = filters;
     const page = await getDipService().list(
       {
@@ -83,11 +86,7 @@ export const searchDocuments = tool('bundestag_search_documents', {
     return {
       ...page,
       ...(page.proceedingFound && { verifiedProceedingId: proceedingId }),
-      ...searchContext(
-        filters,
-        page,
-        'Check the kind, chamber and published number with bundestag_list_reference. Call bundestag_get_proceeding to inspect its document citations.',
-      ),
+      ...searchContext(filters, page, input),
     };
   },
 });

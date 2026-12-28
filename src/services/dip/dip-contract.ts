@@ -82,9 +82,9 @@ export const DIP_ERRORS = {
   invalid_selector: {
     reason: 'invalid_selector',
     code: Code.InvalidParams,
-    when: 'Document mode, pagination arguments, or printed-page selectors conflict.',
+    when: 'Document mode, pagination arguments, speech or printed-page selectors conflict.',
     recovery:
-      'Use mode: "text" for whole-document text, positionId, or a printed page range. Use mode: "proceedings" to page linked proceedings with cursor and limit.',
+      'Use mode: "text" with at most one of activityId (protocols only), positionId or a printed page range. Use mode: "proceedings" to page linked proceedings with cursor and limit.',
   },
   ambiguous_document: {
     reason: 'ambiguous_document',
@@ -100,6 +100,13 @@ export const DIP_ERRORS = {
     recovery:
       'Retry with a term, or call bundestag_search_documents and use the matching document ID.',
     thrownBy: 'service',
+  },
+  activity_document_mismatch: {
+    reason: 'activity_document_mismatch',
+    code: Code.InvalidParams,
+    when: 'The activity is unknown or does not cite the requested protocol.',
+    recovery:
+      'Call bundestag_search_activities and use the activity ID and protocol documentId from the same result.',
   },
   position_document_mismatch: {
     reason: 'position_document_mismatch',

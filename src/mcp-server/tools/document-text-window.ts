@@ -1,5 +1,5 @@
 /**
- * @fileoverview Unicode slicing and revision hashing for DIP and printed-page text.
+ * @fileoverview Unicode slicing and revision hashing for DIP, XML speech and printed-page text.
  * @module mcp-server/tools/document-text-window
  */
 
@@ -105,14 +105,14 @@ function findTextOffsets(text: string, phrase: string, start: number) {
 
 /** Compute one code point window over the chosen text source, with global offsets. */
 export async function documentTextWindow(
-  source: { text: string } | { pages: readonly PrintedText[] },
+  source: { text: string; textSource?: 'xml' } | { pages: readonly PrintedText[] },
   offsetChars: number,
   limitChars: number,
   find?: string,
 ) {
   const revisionInput =
     'text' in source
-      ? JSON.stringify(['dip', source.text])
+      ? JSON.stringify([source.textSource ?? 'dip', source.text])
       : JSON.stringify([
           'pdf',
           source.pages.map(({ printedPage, physicalPage, text }) => [
