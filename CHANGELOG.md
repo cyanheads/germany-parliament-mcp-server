@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.4.0](changelog/0.4.x/0.4.0.md) — 2026-12-28 · ⚠️ Breaking
+
+Search parliamentary steps by sitting or paper and read a member’s speech from the official Bundestag XML.
+
 ## [0.3.1](changelog/0.3.x/0.3.1.md) — 2026-12-19
 
 Find passages across typography variants, read unnumbered title pages and narrow DIP searches by person ID, chamber or linked paper.
